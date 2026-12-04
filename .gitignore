@@ -1,0 +1,15 @@
+# Cargo build output and locally packaged executables
+/target/
+/dist/
+
+# Windows Explorer and Visual Studio user files
+Thumbs.db
+Desktop.ini
+.vs/
+
+# Local configuration and Cargo registry credentials
+.env
+.env.local
+.env.*.local
+/.cargo/credentials
+/.cargo/credentials.toml
