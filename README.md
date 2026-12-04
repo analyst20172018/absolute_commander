@@ -2,7 +2,7 @@
 
 A native Windows file manager written in Rust. Two folder panes stay side by side so you can browse either location and copy or move files between them.
 
-[View a screenshot of two sample files selected for copying](docs/absolute-commander.jpg)
+![Absolute Commander with two sample files selected in the left pane and the delivery folder open in the right pane](docs/absolute-commander.jpg)
 
 ## Build and run on Windows
 
