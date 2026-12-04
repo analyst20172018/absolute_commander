@@ -2,6 +2,8 @@
 
 A native Windows file manager written in Rust. Two folder panes stay side by side so you can browse either location and copy or move files between them.
 
+[View a screenshot of two sample files selected for copying](docs/absolute-commander.jpg)
+
 ## Build and run on Windows
 
 Install the stable Rust MSVC toolchain and Visual Studio C++ Build Tools with the Windows SDK. SQLite is bundled. Run these commands in PowerShell from the cloned repository.

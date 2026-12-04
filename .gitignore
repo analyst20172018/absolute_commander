@@ -13,3 +13,8 @@ Desktop.ini
 .env.*.local
 /.cargo/credentials
 /.cargo/credentials.toml
+
+# Vibecoding artifacts
+/.agents/
+AGENTS.md
+CLAUDE.md
