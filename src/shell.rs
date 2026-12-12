@@ -21,6 +21,7 @@ pub use deletion::{DeleteOutcome, DeletePhase, DeleteProgress, delete};
 pub use dialogs::{ConflictChoice, ask_name, compare, review_download_mark, transfer_details};
 pub use permanent::delete_permanently;
 pub use powershell::{powershell_literal, run_powershell};
+pub(crate) use preview::preview_text;
 pub use preview::view;
 
 use crate::transfer::storage::{dispose, open_entry, pin_parent};

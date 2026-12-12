@@ -22,7 +22,7 @@ use crate::shell;
 use crate::transfer::{Action, Choice, Engine, Event, ItemRecord, Recovery, State, Summary};
 use crate::winui as ui;
 
-const BODY_FONT_SIZE: i32 = 16;
+const BODY_FONT_SIZE: i32 = 15;
 const PROGRESS_DELAY: Duration = Duration::from_millis(300);
 
 const NEW: u16 = 102;
@@ -61,7 +61,38 @@ const CHOOSE_RIGHT_DRIVE: u16 = 152;
 const PERMANENT_DELETE: u16 = 153;
 const COMMAND_EDIT: u16 = 154;
 const RUN_COMMAND: u16 = 155;
+const COMMAND_HISTORY_LIST: u16 = 156;
 const FOCUS_COMMAND_LINE: u16 = 157;
+const QUICK_VIEW: u16 = 158;
+const FAVORITES: u16 = 159;
+const RESULT_DETAILS: u16 = 160;
+const RESULT_REVEAL: u16 = 161;
+const RESULT_DISMISS: u16 = 162;
+const PROMPT: u16 = 163;
+const KEY_IDS: [u16; 10] = [
+    SHORTCUTS,
+    RENAME,
+    VIEW_FILE,
+    EDIT_FILE,
+    TRANSFER_COPY,
+    TRANSFER_MOVE,
+    NEW,
+    DELETE,
+    MENU_BAR,
+    EXIT,
+];
+const KEY_LABELS: [&str; 10] = [
+    "F1 Help",
+    "F2 Rename",
+    "F3 View",
+    "F4 Edit",
+    "F5 Copy",
+    "F6 Move",
+    "F7 Folder",
+    "F8 Delete",
+    "F9 Menu",
+    "F10 Exit",
+];
 const PANE_BASE: u16 = 200;
 const PANE_STEP: u16 = 20;
 const PATH: u16 = 1;
@@ -70,6 +101,11 @@ const QUERY: u16 = 3;
 const FIND: u16 = 4;
 const LIST: u16 = 5;
 const SUMMARY: u16 = 6;
+const HEADER: u16 = 7;
+const DETAIL: u16 = 8;
+const SPACE_FREE: u16 = 9;
+const PANE_BACK: u16 = 10;
+const PANE_UP: u16 = 11;
 const ROOT_BASE: u16 = 500;
 fn pid(p: usize, control: u16) -> u16 {
     PANE_BASE + p as u16 * PANE_STEP + control
@@ -106,6 +142,7 @@ fn backslash_key(message: &MSG) -> bool {
 
 enum Input {
     Command(u16, u16),
+    KeyButton(usize),
     Size,
     Fonts,
     Tick,
@@ -236,27 +273,19 @@ pub fn run() -> Result<(), String> {
     if hwnd.is_null() {
         return Err(std::io::Error::last_os_error().to_string());
     }
-    let mut args = std::env::args_os()
+    let args = std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
         .map(|path| std::path::absolute(&path).unwrap_or(path));
-    let initial = args.next().unwrap_or_else(|| {
-        std::env::var_os("USERPROFILE")
-            .map(PathBuf::from)
-            .or_else(|| roots.first().cloned())
-            .unwrap_or_default()
-    });
-    let other = args.next().unwrap_or_else(|| initial.clone());
     let mut app = App::new(hwnd, images, roots);
-    app.open_folder(0, initial, false, None);
-    app.open_folder(1, other, false, None);
+    app.start_workspace(args);
     app.apply_fonts();
     unsafe {
         ShowWindow(hwnd, SW_SHOWNORMAL);
         UpdateWindow(hwnd);
         SetTimer(hwnd, 1, 80, None);
     }
-    app.panes[0].focus_list();
+    app.panes[app.active].focus_list();
     let mut message = MSG::default();
     loop {
         let r = unsafe { GetMessageW(&mut message, null_mut(), 0, 0) };
@@ -266,6 +295,7 @@ pub fn run() -> Result<(), String> {
         if r < 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
+        app.update_keybar(&message);
         if !app.route_message(&message) {
             unsafe {
                 TranslateMessage(&message);
@@ -339,7 +369,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             theme::erase(h, w as HDC);
             return 1;
         }
-        WM_CTLCOLOREDIT => {
+        WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             if let Some(brush) = theme::ctl_color(w as HDC, l as HWND, true) {
                 return brush;
             }
@@ -354,13 +384,39 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             return GetSysColorBrush(COLOR_WINDOW) as LRESULT;
         },
         WM_TIMER => enqueue(Input::Tick),
+        WM_SETCURSOR if w as HWND == h && theme::on_divider(h) => unsafe {
+            SetCursor(LoadCursorW(null_mut(), IDC_SIZEWE));
+            return 1;
+        },
+        WM_LBUTTONDOWN if theme::on_divider(h) => unsafe {
+            SetCapture(h);
+        },
+        WM_LBUTTONUP if unsafe { GetCapture() } == h => unsafe {
+            ReleaseCapture();
+        },
+        WM_MOUSEMOVE if unsafe { GetCapture() } == h => {
+            let x = i32::from(l as i16);
+            let percent = (100 * x / ui::client(h).0.max(1)).clamp(15, 85);
+            enqueue(Input::Command(workspace::DRAG, percent as u16));
+        }
         WM_CLOSE => enqueue(Input::Close),
         WM_DESTROY => unsafe {
             theme::clear();
             KillTimer(h, 1);
             PostQuitMessage(0);
         },
-        WM_COMMAND => enqueue(Input::Command((w & 0xffff) as u16, (w >> 16) as u16)),
+        WM_COMMAND => {
+            let id = w as u16;
+            let code = (w >> 16) as u16;
+            if l != 0
+                && code == BN_CLICKED as u16
+                && let Some(index) = KEY_IDS.iter().position(|&button| button == id)
+            {
+                enqueue(Input::KeyButton(index));
+            } else {
+                enqueue(Input::Command(id, code));
+            }
+        }
         WM_NOTIFY => {
             let Some(hdr) = (unsafe { (l as *const NMHDR).as_ref() }) else {
                 return 0;
@@ -514,6 +570,10 @@ fn menu(roots: &[PathBuf]) -> HMENU {
                     (CUT, "Cu&t\tCtrl+X"),
                     (PASTE, "&Paste\tCtrl+V"),
                     (SELECT_ALL, "Select &all\tCtrl+A"),
+                    (navigation::MARK_MASK, "Mark by mask…\tNum +"),
+                    (navigation::UNMARK_MASK, "Unmark by mask…\tNum −"),
+                    (navigation::INVERT, "Invert marks\tNum *"),
+                    (navigation::CLEAR, "Clear marks\tEsc"),
                     (TRANSFER_COPY, "Copy to other folder\tF5"),
                     (TRANSFER_MOVE, "Move to other folder\tF6"),
                 ],
@@ -522,6 +582,7 @@ fn menu(roots: &[PathBuf]) -> HMENU {
                 "&View",
                 vec![
                     (REFRESH, "&Refresh\tCtrl+R"),
+                    (QUICK_VIEW, "&Quick view in other pane\tCtrl+Q"),
                     (SORT_NAME, "Sort by &name"),
                     (SORT_DATE, "Sort by &date"),
                     (SORT_SIZE, "Sort by &size"),
@@ -545,8 +606,11 @@ fn menu(roots: &[PathBuf]) -> HMENU {
                     (SWAP_PANES, "S&wap folders\tCtrl+U"),
                     (ADDRESS, "Folder &path\tCtrl+L"),
                     (SEARCH, "&Search this folder\tCtrl+F"),
+                    (navigation::FAST_FIND, "Fast find in list…\tCtrl+Shift+F"),
+                    (FAVORITES, "Folder pairs…\tCtrl+D"),
                 ],
             ),
+            ("&Options", workspace::options()),
             ("&Help", vec![(SHORTCUTS, "&Keyboard shortcuts…\tF1")]),
         ] {
             let sub = CreatePopupMenu();
@@ -566,6 +630,15 @@ fn menu(roots: &[PathBuf]) -> HMENU {
 }
 
 struct Pane {
+    pane_back: HWND,
+    up: HWND,
+    header: HWND,
+    detail: HWND,
+    free: HWND,
+    nav: navigation::State,
+    search_open: bool,
+    editing_path: bool,
+    columns: u8,
     path_edit: HWND,
     go: HWND,
     query_edit: HWND,
@@ -577,9 +650,6 @@ struct Pane {
     query: Option<String>,
     sort: SortKey,
     descending: bool,
-    restore: Vec<PathBuf>,
-    restore_parent: bool,
-    anchor: Option<PathBuf>,
     listing: bool,
 }
 impl Pane {
@@ -590,6 +660,7 @@ impl Pane {
             &["Name", "Modified", "Size", "Folder"],
             false,
         );
+        navigation::install(list, true);
         if images != 0 {
             ui::send(
                 list,
@@ -599,8 +670,24 @@ impl Pane {
             );
         }
         Self {
+            header: ui::button(h, pid(i, HEADER), ""),
+            pane_back: ui::button(h, pid(i, PANE_BACK), "←"),
+            up: ui::button(h, pid(i, PANE_UP), "↑"),
+            detail: ui::label(h, pid(i, DETAIL), ""),
+            free: ui::label(h, pid(i, SPACE_FREE), ""),
+            nav: Default::default(),
+            search_open: false,
+            editing_path: false,
+            columns: 3,
             path_edit: ui::edit(h, pid(i, PATH), "Folder path"),
-            go: ui::button(h, pid(i, GO), "Go"),
+            go: ui::child(
+                h,
+                pid(i, GO),
+                "BUTTON",
+                "Go",
+                WS_TABSTOP | BS_NOTIFY as u32,
+                0,
+            ),
             query_edit: ui::edit(h, pid(i, QUERY), "Search this folder"),
             find: ui::button(h, pid(i, FIND), "Find"),
             list,
@@ -614,14 +701,16 @@ impl Pane {
             query: None,
             sort: SortKey::Name,
             descending: false,
-            restore: vec![],
-            restore_parent: false,
-            anchor: None,
             listing: false,
         }
     }
-    fn controls(&self) -> [HWND; 6] {
+    fn controls(&self) -> [HWND; 11] {
         [
+            self.pane_back,
+            self.up,
+            self.header,
+            self.detail,
+            self.free,
             self.path_edit,
             self.go,
             self.query_edit,
@@ -636,8 +725,7 @@ impl Pane {
     }
 }
 
-// While a list is disabled, its summary holds focus without accepting
-// text input or activating a command.
+// The summary stands in for its list's keyboard focus while the list loads.
 fn list_focus_target(list: HWND, summary: HWND, loading: bool) -> HWND {
     if loading { summary } else { list }
 }
@@ -676,6 +764,19 @@ unsafe extern "system" fn summary_proc(
 }
 
 struct App {
+    preferences: workspace::Preferences,
+    commander: bool,
+    split: i32,
+    preview: Option<preview::Preview>,
+    outcomes: outcomes::Outcomes,
+    result_details: HWND,
+    result_reveal: HWND,
+    result_dismiss: HWND,
+    keybar: [HWND; 10],
+    modifiers: u8,
+    prompt: HWND,
+    mono: HFONT,
+    small: HFONT,
     names: ui::AccessibleNames,
     hwnd: HWND,
     panes: [Pane; 2],
@@ -688,13 +789,15 @@ struct App {
     new_btn: HWND,
     rename_btn: HWND,
     delete_btn: HWND,
-    refresh_btn: HWND,
-    back: HWND,
     copy: HWND,
     mv: HWND,
     status: HWND,
     recover: HWND,
     command_edit: HWND,
+    history_list: HWND,
+    command_history: command_history::CommandHistory,
+    history_matches: Vec<OsString>,
+    history_prefix: OsString,
     run_command: HWND,
     engine: Engine,
     transfers: BTreeMap<u64, transfers::Transfer>,
@@ -711,7 +814,21 @@ struct App {
 
 impl App {
     fn new(h: HWND, images: usize, roots: Vec<PathBuf>) -> Self {
+        let keybar = std::array::from_fn(|i| ui::button(h, KEY_IDS[i], KEY_LABELS[i]));
         Self {
+            preferences: workspace::Preferences::default(),
+            commander: true,
+            split: 50,
+            preview: None,
+            outcomes: Default::default(),
+            result_details: ui::button(h, RESULT_DETAILS, "Details…"),
+            result_reveal: ui::button(h, RESULT_REVEAL, "Reveal"),
+            result_dismiss: ui::button(h, RESULT_DISMISS, "Dismiss"),
+            keybar,
+            modifiers: 0,
+            prompt: ui::label(h, PROMPT, "PS>"),
+            mono: null_mut(),
+            small: null_mut(),
             names: ui::AccessibleNames::new(),
             hwnd: h,
             panes: [Pane::new(h, 0, images), Pane::new(h, 1, images)],
@@ -720,13 +837,11 @@ impl App {
             images,
             active: 0,
             closing: false,
-            new_btn: ui::button(h, NEW, "F7 New folder"),
-            rename_btn: ui::button(h, RENAME, "F2 Rename"),
-            delete_btn: ui::button(h, DELETE, "F8 Delete…"),
-            refresh_btn: ui::button(h, REFRESH, "Refresh"),
-            back: ui::button(h, BACK, "Back"),
-            copy: ui::button(h, TRANSFER_COPY, "F5 Copy"),
-            mv: ui::button(h, TRANSFER_MOVE, "F6 Move"),
+            new_btn: keybar[6],
+            rename_btn: keybar[1],
+            delete_btn: keybar[7],
+            copy: keybar[4],
+            mv: keybar[5],
             status: ui::label(h, 0, ""),
             recover: ui::button(h, RECOVER, "Review recovery…"),
             command_edit: {
@@ -735,6 +850,21 @@ impl App {
                 ui::send(edit, EM_SETLIMITTEXT, 0, 0);
                 edit
             },
+            history_list: {
+                let list = ui::child(
+                    h,
+                    COMMAND_HISTORY_LIST,
+                    "LISTBOX",
+                    "",
+                    WS_BORDER | WS_VSCROLL | LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32,
+                    0,
+                );
+                ui::visible(list, false);
+                list
+            },
+            command_history: command_history::CommandHistory::load(),
+            history_matches: Vec::new(),
+            history_prefix: OsString::new(),
             run_command: {
                 let button = ui::button(h, RUN_COMMAND, "Run");
                 ui::enable(button, false);
@@ -758,19 +888,18 @@ impl App {
     }
 
     fn all_controls(&self) -> Vec<HWND> {
-        let mut v = vec![
-            self.new_btn,
-            self.rename_btn,
-            self.delete_btn,
-            self.refresh_btn,
-            self.back,
-            self.copy,
-            self.mv,
+        let mut v = self.keybar.to_vec();
+        v.extend([
+            self.prompt,
+            self.result_details,
+            self.result_reveal,
+            self.result_dismiss,
             self.status,
             self.recover,
             self.command_edit,
+            self.history_list,
             self.run_command,
-        ];
+        ]);
         for p in &self.panes {
             v.extend(p.controls());
         }
@@ -780,19 +909,47 @@ impl App {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96);
         self.scale = dpi as f32 / 96.0 * ui::text_scale() as f32;
         self.update_minimum_size(dpi);
-        let old = [self.font, self.strong];
-        let previous = theme::configure(self.scale);
+        let old = [self.font, self.strong, self.mono, self.small];
+        let previous = theme::configure(self.scale, &self.preferences);
+        unsafe {
+            use windows_sys::Win32::Graphics::Dwm::{
+                DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+            };
+            let dark = i32::from(theme::themed() && self.preferences.dark);
+            DwmSetWindowAttribute(
+                self.hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                (&raw const dark).cast(),
+                size_of::<i32>() as u32,
+            );
+        }
         let body = if theme::themed() { BODY_FONT_SIZE } else { 15 };
         self.font = ui::ui_font(self.px(body), false);
         self.strong = ui::ui_font(self.px(body), true);
+        self.mono = ui::font("Consolas", self.px(15), FW_NORMAL);
+        self.small = ui::ui_font(self.px(13), false);
+        theme::style_command(self.command_edit, theme::themed() && self.preferences.dark);
         for p in &self.panes {
+            navigation::install(p.list, self.commander);
             theme::style_list(p.list, self.images);
         }
         drop(previous);
         for h in self.all_controls() {
             ui::send(h, WM_SETFONT, self.font as usize, 1);
         }
+        for pane in &self.panes {
+            for h in [pane.summary, pane.free, pane.detail] {
+                ui::send(h, WM_SETFONT, self.small as usize, 1);
+            }
+        }
+        for h in [self.prompt, self.command_edit, self.history_list] {
+            ui::send(h, WM_SETFONT, self.mono as usize, 1);
+        }
+        ui::send(self.history_list, LB_SETITEMHEIGHT, 0, self.px(24) as isize);
+        self.names
+            .set(self.history_list, "Matching command history".into());
         self.update_path_fonts();
+        self.update_labels();
         unsafe {
             for f in old {
                 if !f.is_null() {
@@ -803,6 +960,10 @@ impl App {
         self.layout();
     }
     fn update_path_fonts(&self) {
+        theme::active_pane(self.active);
+        for button in [self.copy, self.mv] {
+            ui::invalidate(button);
+        }
         for (i, pane) in self.panes.iter().enumerate() {
             let font = if i == self.active {
                 self.strong
@@ -810,6 +971,16 @@ impl App {
                 self.font
             };
             ui::send(pane.path_edit, WM_SETFONT, font as usize, 1);
+            for control in [
+                pane.list,
+                pane.header,
+                pane.find,
+                pane.pane_back,
+                pane.up,
+                pane.go,
+            ] {
+                ui::invalidate(control);
+            }
         }
     }
     fn update_minimum_size(&self, dpi: u32) {
@@ -856,12 +1027,8 @@ impl App {
         self.transfer_status_until = None;
         let s = s.into();
         if s != self.last_status {
-            let visibility_changed = s.is_empty() != self.last_status.is_empty();
-            ui::text(self.status, &s);
             self.last_status = s;
-            if visibility_changed {
-                self.layout();
-            }
+            self.layout();
         }
     }
     fn error(&mut self, context: &str, e: impl std::fmt::Display) {
@@ -869,6 +1036,7 @@ impl App {
         ui::msg(self.hwnd, context, &e.to_string(), MB_ICONWARNING);
     }
 }
+mod command_history;
 mod command_line;
 mod commands;
 mod deletion;
@@ -876,6 +1044,10 @@ mod drive_picker;
 #[cfg(test)]
 mod keyboard_tests;
 mod layout;
+mod navigation;
+mod outcomes;
+mod preview;
 mod progress;
 mod theme;
 mod transfers;
+mod workspace;

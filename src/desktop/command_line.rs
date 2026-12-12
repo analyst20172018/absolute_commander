@@ -13,6 +13,99 @@ fn bracket_is_right(message: &MSG) -> Option<bool> {
 }
 
 impl App {
+    pub(super) fn command_text_changed(&mut self) {
+        let draft = ui::value(self.command_edit);
+        ui::enable(self.run_command, !draft.to_string_lossy().trim().is_empty());
+        // The edit also reports EN_CHANGE when we fill it with a chosen command.
+        if draft == self.history_prefix {
+            return;
+        }
+        self.history_prefix = draft;
+        if unsafe { GetFocus() } != self.command_edit {
+            self.dismiss_command_history();
+            return;
+        }
+        let matches = self.command_history.suggestions(&self.history_prefix);
+        if matches.is_empty() {
+            self.dismiss_command_history();
+            return;
+        }
+        ui::send(self.history_list, LB_RESETCONTENT, 0, 0);
+        self.history_matches.clear();
+        for command in matches {
+            let added = ui::send(
+                self.history_list,
+                LB_ADDSTRING,
+                0,
+                ui::wide(&command).as_ptr() as isize,
+            );
+            if added >= 0 {
+                self.history_matches.push(command);
+            }
+        }
+        self.arrange_workspace(false);
+        ui::visible(self.history_list, !self.history_matches.is_empty());
+    }
+
+    pub(super) fn dismiss_command_history(&mut self) {
+        if !self.history_matches.is_empty() {
+            ui::visible(self.history_list, false);
+            ui::send(self.history_list, LB_RESETCONTENT, 0, 0);
+            self.history_matches.clear();
+            self.arrange_workspace(false);
+        }
+    }
+
+    pub(super) fn accept_command_history(&mut self) -> bool {
+        let selected = ui::send(self.history_list, LB_GETCURSEL, 0, 0);
+        let Some(command) = self.history_matches.get(selected as usize) else {
+            return false;
+        };
+        self.history_prefix.clone_from(command);
+        ui::text(self.command_edit, command);
+        ui::focus(self.command_edit);
+        let end = unsafe { GetWindowTextLengthW(self.command_edit) };
+        ui::send(self.command_edit, EM_SETSEL, end as usize, end as isize);
+        self.dismiss_command_history();
+        true
+    }
+
+    pub(super) fn command_history_key(&mut self, message: &MSG) -> bool {
+        if self.history_matches.is_empty() {
+            return false;
+        }
+        match message.wParam as u16 {
+            key @ (VK_DOWN | VK_UP) => {
+                let current = ui::send(self.history_list, LB_GETCURSEL, 0, 0);
+                let last = self.history_matches.len() as isize - 1;
+                let next = if key == VK_DOWN {
+                    (current + 1).min(last)
+                } else if current < 0 {
+                    last
+                } else {
+                    (current - 1).max(0)
+                };
+                ui::send(self.history_list, LB_SETCURSEL, next as usize, 0);
+                unsafe {
+                    NotifyWinEvent(
+                        EVENT_OBJECT_SELECTION,
+                        self.history_list,
+                        OBJID_CLIENT,
+                        next as i32 + 1,
+                    )
+                };
+                true
+            }
+            VK_RETURN => !key_repeated(message) && self.accept_command_history(),
+            VK_ESCAPE => {
+                ui::focus(self.command_edit);
+                self.dismiss_command_history();
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn insert_command_argument(&mut self, message: &MSG, shift: bool) -> bool {
         let key = message.wParam as u16;
         let folder = bracket_is_right(message).map(|right| {
@@ -84,7 +177,15 @@ impl App {
         }
         let folder = &self.panes[self.active].root;
         match shell::run_powershell(folder, &command) {
-            Ok(()) => ui::text(self.command_edit, ""),
+            Ok(()) => {
+                self.dismiss_command_history();
+                ui::text(self.command_edit, "");
+                if let Err(error) = self.command_history.record(&command) {
+                    self.say(format!(
+                        "PowerShell started. Could not save command history · {error}"
+                    ));
+                }
+            }
             Err(error) => self.error(
                 "Cannot start Windows PowerShell",
                 format!("Folder: {}\n{error}", folder.display()),

@@ -1,8 +1,5 @@
-//! Highlighter visual style: paper background, ink text, Segoe UI and a
-//! yellow marker for selected names and the primary command. Every control stays
-//! a native Win32 control for keyboard, focus and accessibility; this module only
-//! paints them. In a Windows contrast theme nothing here is configured and the
-//! controls fall back to standard system rendering and colors.
+//! A native workspace with two palettes. Windows owns selection, focus,
+//! accessibility and high-contrast rendering. Custom draw changes appearance only.
 
 use super::*;
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
@@ -11,23 +8,73 @@ use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     r as u32 | (g as u32) << 8 | (b as u32) << 16
 }
-pub(super) const PAPER: COLORREF = rgb(250, 250, 247);
-pub(super) const SURFACE: COLORREF = rgb(255, 255, 255);
-pub(super) const INK: COLORREF = rgb(17, 17, 17);
-// 6.3:1 on paper, so secondary text still meets the 4.5:1 target.
-pub(super) const MUTED: COLORREF = rgb(95, 94, 87);
-const RULE: COLORREF = rgb(228, 227, 220);
-const MARKER: COLORREF = rgb(255, 225, 77);
-const MARKER_HOT: COLORREF = rgb(245, 212, 58);
-const MARKER_PRESSED: COLORREF = rgb(232, 197, 38);
-const HOVER: COLORREF = rgb(241, 240, 234);
-const PRESSED: COLORREF = rgb(228, 227, 220);
-const DISABLED: COLORREF = rgb(156, 154, 146);
+#[derive(Clone, Copy)]
+struct Palette {
+    paper: COLORREF,
+    surface: COLORREF,
+    ink: COLORREF,
+    muted: COLORREF,
+    rule: COLORREF,
+    accent: COLORREF,
+    on_accent: COLORREF,
+    marked: COLORREF,
+    check: COLORREF,
+    hover: COLORREF,
+    bar: COLORREF,
+    disabled: COLORREF,
+}
+impl Palette {
+    fn new(dark: bool, blue: bool) -> Self {
+        if dark {
+            Self {
+                paper: rgb(21, 30, 39),
+                surface: rgb(17, 25, 35),
+                ink: rgb(238, 244, 251),
+                muted: rgb(174, 192, 205),
+                rule: rgb(66, 83, 93),
+                accent: if blue {
+                    rgb(145, 201, 255)
+                } else {
+                    rgb(133, 230, 223)
+                },
+                on_accent: rgb(14, 36, 39),
+                marked: rgb(77, 64, 33),
+                check: rgb(255, 218, 121),
+                hover: rgb(51, 72, 87),
+                bar: rgb(32, 46, 57),
+                disabled: rgb(133, 151, 162),
+            }
+        } else {
+            Self {
+                paper: rgb(255, 255, 255),
+                surface: rgb(250, 252, 253),
+                ink: rgb(22, 37, 51),
+                muted: rgb(80, 97, 112),
+                rule: rgb(199, 209, 217),
+                accent: if blue {
+                    rgb(22, 78, 149)
+                } else {
+                    rgb(0, 94, 99)
+                },
+                on_accent: rgb(255, 255, 255),
+                marked: rgb(255, 242, 199),
+                check: rgb(116, 80, 6),
+                hover: rgb(210, 228, 234),
+                bar: rgb(239, 243, 246),
+                disabled: rgb(109, 123, 136),
+            }
+        }
+    }
+}
 const CLR_DEFAULT: u32 = 0xFF00_0000;
 
 pub(super) struct Theme {
     scale: f32,
     body: HFONT,
+    label: HFONT,
+    row_bold: HFONT,
+    colors: Palette,
+    bar: HBRUSH,
     bold: HFONT,
     small: HFONT,
     paper: HBRUSH,
@@ -37,16 +84,37 @@ pub(super) struct Theme {
 }
 
 impl Theme {
-    fn new(scale: f32) -> Self {
+    fn new(scale: f32, settings: &workspace::Preferences) -> Self {
+        let c = Palette::new(settings.dark, settings.blue);
         let px = |n: i32| (n as f32 * scale).round() as i32;
         Self {
             scale,
-            body: ui::ui_font(px(BODY_FONT_SIZE), false),
+            body: if settings.mono {
+                ui::font("Consolas", px(settings.text), FW_NORMAL)
+            } else {
+                ui::ui_font(px(settings.text), false)
+            },
+            row_bold: if settings.mono {
+                ui::font("Consolas", px(settings.text), FW_BOLD)
+            } else {
+                ui::ui_font(px(settings.text), true)
+            },
+            label: ui::ui_font(px(14), false),
             bold: ui::ui_font(px(BODY_FONT_SIZE), true),
             small: ui::ui_font(px(13), false),
-            paper: unsafe { CreateSolidBrush(PAPER) },
-            surface: unsafe { CreateSolidBrush(SURFACE) },
-            rows: unsafe { ImageList_Create(1, px(30), ILC_COLOR32, 1, 0) },
+            colors: c,
+            paper: unsafe { CreateSolidBrush(c.paper) },
+            surface: unsafe { CreateSolidBrush(c.surface) },
+            bar: unsafe { CreateSolidBrush(c.bar) },
+            rows: unsafe {
+                ImageList_Create(
+                    1,
+                    px(settings.text + if settings.compact { 9 } else { 16 }),
+                    ILC_COLOR32,
+                    1,
+                    0,
+                )
+            },
         }
     }
     fn px(&self, n: i32) -> i32 {
@@ -57,9 +125,10 @@ impl Theme {
 impl Drop for Theme {
     fn drop(&mut self) {
         unsafe {
-            for font in [self.body, self.bold, self.small] {
+            for font in [self.body, self.bold, self.small, self.label, self.row_bold] {
                 DeleteObject(font);
             }
+            DeleteObject(self.bar);
             DeleteObject(self.paper);
             DeleteObject(self.surface);
             ImageList_Destroy(self.rows);
@@ -71,6 +140,9 @@ impl Drop for Theme {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Decor {
     pub rule_y: i32,
+    pub active: usize,
+    pub dest: Option<usize>,
+    pub left: usize,
     pub divider_x: i32,
     pub divider_top: i32,
     pub divider_bottom: i32,
@@ -100,9 +172,33 @@ fn high_contrast() -> bool {
 /// Installs the style for the current contrast setting and returns the previous
 /// one, which the caller drops after the controls stop referring to it.
 #[must_use]
-pub(super) fn configure(scale: f32) -> Option<Theme> {
-    let next = (!high_contrast()).then(|| Theme::new(scale));
+pub(super) fn configure(scale: f32, settings: &workspace::Preferences) -> Option<Theme> {
+    let next = (!high_contrast()).then(|| Theme::new(scale, settings));
     THEME.replace(next)
+}
+pub(super) fn active_pane(p: usize) {
+    update_decor(|d| d.active = p)
+}
+pub(super) fn on_divider(h: HWND) -> bool {
+    let mut pt = POINT::default();
+    unsafe {
+        GetCursorPos(&mut pt);
+        ScreenToClient(h, &mut pt);
+    }
+    let d = DECOR.get();
+    pt.y >= d.divider_top && pt.y < d.divider_bottom && (pt.x - d.divider_x).abs() <= 5
+}
+pub(super) fn preview_colors() -> (COLORREF, COLORREF, COLORREF) {
+    THEME.with_borrow(|theme| match theme {
+        Some(t) => (t.colors.paper, t.colors.ink, t.colors.muted),
+        None => unsafe {
+            (
+                GetSysColor(COLOR_WINDOW),
+                GetSysColor(COLOR_WINDOWTEXT),
+                GetSysColor(COLOR_WINDOWTEXT),
+            )
+        },
+    })
 }
 pub(super) fn themed() -> bool {
     THEME.with_borrow(|t| t.is_some())
@@ -111,10 +207,74 @@ pub(super) fn clear() {
     THEME.set(None);
 }
 
+const COMMAND_CUE: &str = "PowerShell command (Alt+P)";
+
+pub(super) fn style_command(edit: HWND, dark: bool) {
+    // The system cue uses a fixed gray which is too dark on our edit surface.
+    // Keep the OS cue in light and system contrast modes.
+    let cue = if dark { "" } else { COMMAND_CUE };
+    ui::send(edit, EM_SETCUEBANNER, 1, ui::wide(cue).as_ptr() as isize);
+    unsafe {
+        SetWindowSubclass(edit, Some(command_proc), 1, usize::from(dark));
+    }
+    ui::invalidate(edit);
+}
+
+unsafe extern "system" fn command_proc(
+    h: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _: usize,
+    dark: usize,
+) -> LRESULT {
+    let result = unsafe { DefSubclassProc(h, msg, w, l) };
+    if dark == 0 {
+        return result;
+    }
+    if matches!(msg, WM_SETFOCUS | WM_KILLFOCUS) {
+        ui::invalidate(h);
+    } else if msg == WM_PAINT && unsafe { GetFocus() != h && GetWindowTextLengthW(h) == 0 } {
+        THEME.with_borrow(|theme| {
+            let Some(t) = theme else { return };
+            let dc = unsafe { GetDC(h) };
+            if dc.is_null() {
+                return;
+            }
+            let mut r = RECT::default();
+            ui::send(h, EM_GETRECT, 0, (&raw mut r) as isize);
+            let font = ui::send(h, WM_GETFONT, 0, 0) as HFONT;
+            unsafe {
+                let saved = SaveDC(dc);
+                draw(
+                    dc,
+                    font,
+                    t.colors.muted,
+                    COMMAND_CUE,
+                    r,
+                    DT_LEFT | DT_END_ELLIPSIS,
+                );
+                RestoreDC(dc, saved);
+                ReleaseDC(h, dc);
+            }
+        });
+    }
+    result
+}
+
 pub(super) fn style_list(list: HWND, system_images: usize) {
     let rows = THEME.with_borrow(|t| t.as_ref().map(|t| t.rows));
+    // The full cursor name already has its own line. A native label tip
+    // would mask adjacent rows while the user moves with the keyboard.
+    let tip = ui::send(list, LVM_GETTOOLTIPS, 0, 0) as HWND;
+    if !tip.is_null() {
+        ui::send(tip, TTM_ACTIVATE, usize::from(rows.is_none()), 0);
+    }
     let (images, background, text) = match rows {
-        Some(rows) => (rows, PAPER, INK),
+        Some(rows) => {
+            let (paper, ink, _) = preview_colors();
+            (rows, paper, ink)
+        }
         None => (system_images as isize, CLR_DEFAULT, CLR_DEFAULT),
     };
     if images != 0 {
@@ -183,23 +343,7 @@ fn fill(dc: HDC, rect: &RECT, color: COLORREF) {
         FillRect(dc, rect, GetStockObject(DC_BRUSH) as HBRUSH);
     }
 }
-fn round_fill(dc: HDC, r: &RECT, radius: i32, color: COLORREF) {
-    unsafe {
-        SetDCBrushColor(dc, color);
-        SelectObject(dc, GetStockObject(DC_BRUSH));
-        SelectObject(dc, GetStockObject(NULL_PEN));
-        // A null pen leaves the right and bottom edges one pixel short.
-        RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, radius, radius);
-    }
-}
-fn round_frame(dc: HDC, r: &RECT, radius: i32, color: COLORREF) {
-    unsafe {
-        SetDCPenColor(dc, color);
-        SelectObject(dc, GetStockObject(DC_PEN));
-        SelectObject(dc, GetStockObject(NULL_BRUSH));
-        RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
-    }
-}
+// Use a single stroke at the scaled thickness for keyboard focus.
 fn frame(dc: HDC, r: &RECT, color: COLORREF, thickness: i32) {
     for i in 0..thickness.max(1) {
         let edge = RECT {
@@ -219,7 +363,7 @@ fn shows_focus(h: HWND) -> bool {
     focused && ui::send(h, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS as isize == 0
 }
 
-/// "F5 Copy" draws as the command name followed by its muted shortcut.
+/// Keep Native UIA captions intact, but render shortcut and action separately.
 fn split_caption(caption: &str) -> (&str, Option<&str>) {
     match caption.split_once(' ') {
         Some((key, rest))
@@ -241,7 +385,10 @@ pub(super) fn erase(hwnd: HWND, dc: HDC) {
     let themed = themed();
     let sys = |index| unsafe { GetSysColor(index) };
     let (background, rule) = if themed {
-        (PAPER, RULE)
+        THEME.with_borrow(|theme| {
+            let c = theme.as_ref().unwrap().colors;
+            (c.rule, c.rule)
+        })
     } else {
         (sys(COLOR_WINDOW), sys(COLOR_WINDOWTEXT))
     };
@@ -283,122 +430,236 @@ pub(super) fn erase(hwnd: HWND, dc: HDC) {
 
 // --- Command buttons -------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Primary,
-    Flat,
-    Outline,
-}
-
-fn button_kind(id: u16) -> Option<Kind> {
-    match id {
-        TRANSFER_COPY => Some(Kind::Primary),
-        BACK | REFRESH | NEW | TRANSFER_MOVE | RENAME | DELETE => Some(Kind::Flat),
-        RECOVER | RUN_COMMAND => Some(Kind::Outline),
-        _ if matches!(pane_id(id), Some((_, GO | FIND))) => Some(Kind::Outline),
-        _ => None,
+// Fit to the rendered advance, preserving the distinguishing end of a
+// filename, or the drive and as much of the parent path as fits.
+pub(super) fn shortened(
+    s: &str,
+    limit: i32,
+    path: bool,
+    mut width: impl FnMut(&str) -> i32,
+) -> String {
+    if width(s) <= limit {
+        return s.to_owned();
     }
-}
-
-/// The width a themed command needs for its name and shortcut, in device pixels.
-pub(super) fn button_width(h: HWND) -> Option<i32> {
-    let caption = ui::value(h).to_string_lossy().into_owned();
-    THEME.with_borrow(|t| {
-        let t = t.as_ref()?;
-        let (label, key) = split_caption(&caption);
-        unsafe {
-            let dc = GetDC(h);
-            if dc.is_null() {
-                return None;
-            }
-            let saved = SaveDC(dc);
-            let width = measure(dc, t.bold, label)
-                + key.map_or(0, |k| t.px(8) + measure(dc, t.body, k))
-                + t.px(28);
-            RestoreDC(dc, saved);
-            ReleaseDC(h, dc);
-            Some(width)
+    let mut cuts: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+    cuts.push(s.len());
+    let last = cuts.len() - 1;
+    let mut lo = 0;
+    let mut hi = last;
+    let extension = s
+        .rsplit_once('.')
+        .map_or(0, |(_, ext)| ext.chars().count() + 1);
+    let mut best = String::from("…");
+    while lo <= hi {
+        let n = (lo + hi) / 2;
+        let head = if path {
+            n.min(3)
+        } else {
+            (n * 3 / 5).min(n.saturating_sub(extension.max(12)))
+        };
+        let candidate = format!("{}…{}", &s[..cuts[head]], &s[cuts[last - (n - head)]..]);
+        if width(&candidate) <= limit {
+            best = candidate;
+            lo = n + 1;
+        } else if n == 0 {
+            break;
+        } else {
+            hi = n - 1;
         }
-    })
+    }
+    if path
+        && let Some((drive, tail)) = best.split_once('…')
+        && let Some(idx) = tail.find('\\')
+        && tail[idx + 1..].contains('\\')
+    {
+        return format!("{drive}…{}", &tail[idx..]);
+    }
+    best
 }
 
-// Keep real BUTTON controls for keyboard, accessibility and hit testing. Only
-// their visual content is painted here.
-pub(super) fn paint_button(id: u16, draw_info: &NMCUSTOMDRAW) -> LRESULT {
-    if draw_info.dwDrawStage != CDDS_PREPAINT {
+/// If neighboring revisions would show the same beginning and ending,
+/// spend some of the prefix on the part where the filenames differ.
+fn filename(
+    s: &str,
+    limit: i32,
+    mut width: impl FnMut(&str) -> i32,
+    mut neighbor: impl FnMut(bool) -> Option<String>,
+) -> String {
+    let normal = shortened(s, limit, false, &mut width);
+    if normal == s {
+        return normal;
+    }
+    let Some((head, tail)) = normal.split_once('…') else {
+        return normal;
+    };
+    for next in [true, false] {
+        let Some(other) = neighbor(next) else {
+            continue;
+        };
+        if other == s || !other.starts_with(head) || !other.ends_with(tail) {
+            continue;
+        }
+        let shared = s
+            .chars()
+            .zip(other.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let chars: Vec<_> = s.chars().collect();
+        let end = (shared + 4).min(chars.len());
+        let suffix: String = chars[chars.len().saturating_sub(12).max(end)..]
+            .iter()
+            .collect();
+        let mut start = shared.saturating_sub(5);
+        while start <= shared && start < end {
+            let middle: String = chars[start..end].iter().collect();
+            let candidate = format!("…{middle}…{suffix}");
+            if width(&candidate) <= limit && !suffix.is_empty() {
+                return candidate;
+            }
+            start += 1;
+        }
+    }
+    normal
+}
+
+pub(super) fn paint_button(id: u16, cd: &NMCUSTOMDRAW) -> LRESULT {
+    if cd.dwDrawStage != CDDS_PREPAINT {
         return CDRF_DODEFAULT as LRESULT;
     }
-    let Some(kind) = button_kind(id) else {
-        return CDRF_DODEFAULT as LRESULT;
-    };
-    THEME.with_borrow(|t| {
-        let Some(t) = t else {
+    THEME.with_borrow(|theme| {
+        let Some(t) = theme else {
             return CDRF_DODEFAULT as LRESULT;
         };
-        let hwnd = draw_info.hdr.hwndFrom;
-        let dc = draw_info.hdc;
-        let rc = draw_info.rc;
-        let enabled = unsafe { IsWindowEnabled(hwnd) } != 0;
-        let hot = draw_info.uItemState & CDIS_HOT != 0;
-        let pressed = draw_info.uItemState & CDIS_SELECTED != 0;
-        let caption = ui::value(hwnd).to_string_lossy().into_owned();
-        let (label, key) = split_caption(&caption);
-        unsafe {
-            let saved = SaveDC(dc);
-            if saved == 0 {
-                return CDRF_DODEFAULT as LRESULT;
-            }
-            fill(dc, &rc, PAPER);
-            let background = match (kind, enabled) {
-                (Kind::Primary, true) if pressed => MARKER_PRESSED,
-                (Kind::Primary, true) if hot => MARKER_HOT,
-                (Kind::Primary, true) => MARKER,
-                (_, true) if pressed => PRESSED,
-                (_, true) if hot => HOVER,
-                (Kind::Outline, _) => SURFACE,
-                _ => PAPER,
+        let (h, dc, r) = (cd.hdr.hwndFrom, cd.hdc, cd.rc);
+        let c = t.colors;
+        let d = DECOR.get();
+        let enabled = unsafe { IsWindowEnabled(h) } != 0;
+        let hot = enabled && cd.uItemState & (CDIS_HOT | CDIS_SELECTED) != 0;
+        let caption = ui::value(h).to_string_lossy().into_owned();
+        let control = pane_id(id);
+        let active = control.is_some_and(|(p, _)| p == d.active);
+        let bg = if active {
+            c.accent
+        } else if hot {
+            c.hover
+        } else {
+            c.bar
+        };
+        let fg = if active && !enabled {
+            ((c.accent & 0xfefefe) >> 1) + ((c.on_accent & 0xfefefe) >> 1)
+        } else if active {
+            c.on_accent
+        } else if enabled {
+            c.ink
+        } else {
+            c.disabled
+        };
+        let saved = unsafe { SaveDC(dc) };
+        if saved == 0 {
+            return CDRF_DODEFAULT as LRESULT;
+        }
+        fill(dc, &r, bg);
+        let width = r.right - r.left;
+        let pad = t.px(7);
+        if let Some((p, HEADER)) = control {
+            let arrow = if p == d.left { "←" } else { "→" };
+            let badge = if d.dest == Some(p) {
+                if width >= t.px(280) {
+                    format!("{} Destination", arrow)
+                } else {
+                    arrow.to_owned()
+                }
+            } else {
+                String::new()
             };
-            let radius = t.px(6);
-            round_fill(dc, &rc, radius, background);
-            if kind == Kind::Outline {
-                round_frame(dc, &rc, radius, if enabled { INK } else { RULE });
-            }
-            let color = if enabled { INK } else { DISABLED };
-            let width = rc.right - rc.left;
-            let label_width = measure(dc, t.bold, label);
-            let gap = t.px(8);
-            let key =
-                key.filter(|k| label_width + gap + measure(dc, t.body, k) + t.px(12) <= width);
-            let total = label_width + key.map_or(0, |k| gap + measure(dc, t.body, k));
-            let x = rc.left + (width - total).max(0) / 2;
-            let row = |left, right| RECT {
-                left,
-                top: rc.top,
-                right,
-                bottom: rc.bottom,
+            let end = r.right - pad;
+            let badge_w = if badge.is_empty() {
+                0
+            } else {
+                measure(dc, t.small, &badge) + pad
             };
-            draw(
-                dc,
-                t.bold,
-                color,
-                label,
-                row(x, rc.right),
-                DT_LEFT | DT_END_ELLIPSIS,
-            );
-            if let Some(key) = key {
-                let key_color = if enabled { MUTED } else { DISABLED };
+            if badge_w > 0 {
                 draw(
                     dc,
-                    t.body,
+                    t.small,
+                    c.accent,
+                    &badge,
+                    RECT { right: end, ..r },
+                    DT_RIGHT,
+                );
+            }
+            let font = if active { t.bold } else { t.label };
+            let area = RECT {
+                left: r.left + pad,
+                right: end - badge_w,
+                ..r
+            };
+            let label = shortened(&caption, area.right - area.left, true, |s| {
+                measure(dc, font, s)
+            });
+            draw(dc, font, fg, &label, area, DT_LEFT);
+        } else if KEY_IDS.contains(&id) {
+            let (action, key) = split_caption(&caption);
+            let key = key.unwrap_or("");
+            let command = match id {
+                TRANSFER_MOVE | TRANSFER_COPY
+                    if matches!(action, "Move" | "Copy")
+                        && enabled
+                        && d.dest.is_some()
+                        && width >= t.px(93) =>
+                {
+                    format!("{} {}", action, if d.active == d.left { "→" } else { "←" })
+                }
+                _ => action.to_owned(),
+            };
+            let key_color = if enabled { c.accent } else { fg };
+            let kw = measure(dc, t.small, key) + t.px(5);
+            let aw = measure(dc, t.label, &command);
+            if kw + aw + t.px(6) > width {
+                let mid = (r.top + r.bottom) / 2;
+                draw(
+                    dc,
+                    t.small,
                     key_color,
                     key,
-                    row(x + label_width + gap, rc.right),
+                    RECT {
+                        bottom: mid + 1,
+                        ..r
+                    },
+                    DT_CENTER,
+                );
+                draw(
+                    dc,
+                    t.small,
+                    fg,
+                    &command,
+                    RECT { top: mid - 1, ..r },
+                    DT_CENTER | DT_END_ELLIPSIS,
+                );
+            } else {
+                let x = r.left + (width - kw - aw) / 2;
+                draw(dc, t.small, key_color, key, RECT { left: x, ..r }, DT_LEFT);
+                draw(
+                    dc,
+                    t.label,
+                    fg,
+                    &command,
+                    RECT { left: x + kw, ..r },
                     DT_LEFT,
                 );
             }
-            if shows_focus(hwnd) {
-                frame(dc, &rc, INK, t.px(2));
-            }
+        } else {
+            let font = if matches!(control, Some((_, PANE_UP | PANE_BACK))) {
+                t.bold
+            } else {
+                t.label
+            };
+            draw(dc, font, fg, &caption, r, DT_CENTER | DT_END_ELLIPSIS);
+        }
+        if shows_focus(h) || active && hot {
+            frame(dc, &r, fg, t.px(1));
+        }
+        unsafe {
             RestoreDC(dc, saved);
         }
         CDRF_SKIPDEFAULT as LRESULT
@@ -419,7 +680,7 @@ pub(super) fn paint_list(pane: usize, cd: &NMLVCUSTOMDRAW) -> LRESULT {
                 CDRF_SKIPDEFAULT
             }
             CDDS_POSTPAINT => {
-                paint_empty_area(cd.nmcd.hdr.hwndFrom, cd.nmcd.hdc);
+                paint_empty_area(cd.nmcd.hdr.hwndFrom, cd.nmcd.hdc, t.colors.paper);
                 CDRF_DODEFAULT
             }
             _ => CDRF_DODEFAULT,
@@ -429,7 +690,7 @@ pub(super) fn paint_list(pane: usize, cd: &NMLVCUSTOMDRAW) -> LRESULT {
 
 // The themed list would otherwise draw column separators and a loading tint
 // below the last row.
-fn paint_empty_area(list: HWND, dc: HDC) {
+fn paint_empty_area(list: HWND, dc: HDC, paper: COLORREF) {
     let mut client = RECT::default();
     unsafe { GetClientRect(list, &mut client) };
     let header = ui::send(list, LVM_GETHEADER, 0, 0) as HWND;
@@ -455,7 +716,7 @@ fn paint_empty_area(list: HWND, dc: HDC) {
         }
     }
     if top < client.bottom {
-        fill(dc, &RECT { top, ..client }, PAPER);
+        fill(dc, &RECT { top, ..client }, paper);
     }
 }
 
@@ -474,20 +735,44 @@ fn paint_row(t: &Theme, pane: usize, cd: &NMLVCUSTOMDRAW) {
         row,
         (LVIS_SELECTED | LVIS_FOCUSED) as isize,
     ) as u32;
-    let selected = state & LVIS_SELECTED != 0;
+    let c = t.colors;
+    let parent = DISPLAY.with(|s| {
+        s.try_borrow()
+            .ok()
+            .is_some_and(|d| row == 0 && d.as_ref().is_some_and(|d| d.listings[pane].has_parent))
+    });
+    let selected = !parent && state & LVIS_SELECTED != 0;
+    let cursor = state & LVIS_FOCUSED != 0;
+    let active = cursor && pane == DECOR.get().active;
+    let foreground = if active { c.on_accent } else { c.ink };
+    let muted = if active { c.on_accent } else { c.muted };
     let focused = state & LVIS_FOCUSED != 0 && unsafe { GetFocus() } == list;
     let mut client = RECT::default();
     unsafe { GetClientRect(list, &mut client) };
     unsafe {
         let saved = SaveDC(dc);
-        // Include the strip beyond the last column, which the list leaves unpainted.
+        // The native list invalidates only its columns when the cursor moves.
+        if client.right > bounds.right {
+            fill(
+                dc,
+                &RECT {
+                    left: bounds.right,
+                    right: client.right,
+                    ..bounds
+                },
+                c.paper,
+            );
+        }
         fill(
             dc,
-            &RECT {
-                right: bounds.right.max(client.right),
-                ..bounds
+            &bounds,
+            if active {
+                c.accent
+            } else if selected {
+                c.marked
+            } else {
+                c.paper
             },
-            PAPER,
         );
         let header = ui::send(list, LVM_GETHEADER, 0, 0) as HWND;
         let columns = ui::send(header, HDM_GETITEMCOUNT, 0, 0).max(0) as usize;
@@ -516,38 +801,95 @@ fn paint_row(t: &Theme, pane: usize, cd: &NMLVCUSTOMDRAW) {
             match col {
                 0 => {
                     let parent = text == "..";
-                    let font = if is_dir && !parent { t.bold } else { t.body };
-                    let suffix = if is_dir && !parent { "\\" } else { "" };
-                    let width = measure(dc, font, &text) + measure(dc, t.body, suffix);
-                    if selected {
-                        let marker = RECT {
-                            left: area.left - t.px(5),
-                            top: cell.top + t.px(4),
-                            right: (area.left + width + t.px(5)).min(cell.right),
-                            bottom: cell.bottom - t.px(4),
-                        };
-                        round_fill(dc, &marker, t.px(3), MARKER);
-                    }
+                    let font = if is_dir && !parent {
+                        t.row_bold
+                    } else {
+                        t.body
+                    };
+                    let marker = if selected {
+                        "✓"
+                    } else if active {
+                        "›"
+                    } else {
+                        ""
+                    };
                     draw(
                         dc,
-                        font,
-                        if parent { MUTED } else { INK },
-                        &text,
+                        t.bold,
+                        if selected && !active {
+                            c.check
+                        } else {
+                            foreground
+                        },
+                        marker,
                         area,
-                        DT_LEFT | DT_END_ELLIPSIS,
+                        DT_LEFT,
                     );
-                    if !suffix.is_empty() && width <= area.right - area.left {
-                        let x = area.left + measure(dc, font, &text);
-                        draw(dc, t.body, MUTED, suffix, RECT { left: x, ..area }, DT_LEFT);
+                    let mut name = RECT {
+                        left: area.left + t.px(19),
+                        ..area
+                    };
+                    if is_dir {
+                        let color = if active { foreground } else { c.accent };
+                        if parent {
+                            draw(dc, t.label, color, "↰", name, DT_LEFT);
+                        } else {
+                            let y = (name.top + name.bottom) / 2 - t.px(4);
+                            let icon = RECT {
+                                left: name.left,
+                                top: y,
+                                right: name.left + t.px(14),
+                                bottom: y + t.px(10),
+                            };
+                            frame(dc, &icon, color, t.px(1));
+                            fill(
+                                dc,
+                                &RECT {
+                                    top: y - t.px(2),
+                                    bottom: y,
+                                    right: icon.left + t.px(6),
+                                    ..icon
+                                },
+                                color,
+                            );
+                        }
+                        name.left += t.px(20);
                     }
+                    let fitted = filename(
+                        &text,
+                        name.right - name.left,
+                        |s| measure(dc, font, s),
+                        |next| {
+                            let adjacent = if next { row + 1 } else { row.checked_sub(1)? };
+                            row_cell(pane, adjacent, 0).map(|(_, name)| name)
+                        },
+                    );
+                    draw(dc, font, foreground, &fitted, name, DT_LEFT);
                 }
-                2 => draw(dc, t.body, INK, &text, area, DT_RIGHT),
-                3 => draw(dc, t.body, MUTED, &text, area, DT_LEFT | DT_PATH_ELLIPSIS),
-                _ => draw(dc, t.body, MUTED, &text, area, DT_LEFT | DT_END_ELLIPSIS),
+                2 => draw(dc, t.label, foreground, &text, area, DT_RIGHT),
+                3 => draw(dc, t.label, muted, &text, area, DT_LEFT | DT_PATH_ELLIPSIS),
+                _ => {
+                    let date = if measure(dc, t.label, &text) > area.right - area.left {
+                        text.split_once("  ")
+                            .map_or(text.as_str(), |(date, _)| date)
+                    } else {
+                        &text
+                    };
+                    draw(dc, t.label, muted, date, area, DT_LEFT);
+                }
             }
         }
         if focused {
-            frame(dc, &bounds, INK, t.px(2));
+            frame(dc, &bounds, foreground, t.px(1));
+        } else if cursor && !active {
+            fill(
+                dc,
+                &RECT {
+                    right: bounds.left + t.px(3),
+                    ..bounds
+                },
+                c.muted,
+            );
         }
         RestoreDC(dc, saved);
     }
@@ -586,19 +928,27 @@ fn paint_column_header(cd: &NMCUSTOMDRAW) -> Option<LRESULT> {
                     top: r.bottom - 1,
                     ..*r
                 },
-                RULE,
+                t.colors.rule,
             )
         };
         Some(match cd.dwDrawStage {
             CDDS_PREPAINT => {
-                fill(dc, &cd.rc, PAPER);
+                fill(dc, &cd.rc, t.colors.surface);
                 rule(&cd.rc);
                 (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as LRESULT
             }
             CDDS_ITEMPREPAINT => {
                 let rc = cd.rc;
                 let busy = cd.uItemState & (CDIS_HOT | CDIS_SELECTED) != 0;
-                fill(dc, &rc, if busy { HOVER } else { PAPER });
+                fill(
+                    dc,
+                    &rc,
+                    if busy {
+                        t.colors.hover
+                    } else {
+                        t.colors.surface
+                    },
+                );
                 rule(&rc);
                 let mut text = [0u16; 64];
                 let mut item = HDITEMW {
@@ -614,7 +964,7 @@ fn paint_column_header(cd: &NMCUSTOMDRAW) -> Option<LRESULT> {
                     &mut item as *mut _ as isize,
                 );
                 let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
-                let mut label = String::from_utf16_lossy(&text[..end]).to_lowercase();
+                let mut label = String::from_utf16_lossy(&text[..end]);
                 if item.fmt & HDF_SORTUP != 0 {
                     label.push_str(" ↑");
                 } else if item.fmt & HDF_SORTDOWN != 0 {
@@ -627,11 +977,18 @@ fn paint_column_header(cd: &NMCUSTOMDRAW) -> Option<LRESULT> {
                 };
                 let pad = t.px(8);
                 let area = RECT {
-                    left: rc.left + pad,
+                    left: rc.left + pad + if cd.dwItemSpec == 0 { t.px(19) } else { 0 },
                     right: rc.right - pad,
                     ..rc
                 };
-                draw(dc, t.small, MUTED, &label, area, align | DT_END_ELLIPSIS);
+                draw(
+                    dc,
+                    t.small,
+                    t.colors.muted,
+                    &label,
+                    area,
+                    align | DT_END_ELLIPSIS,
+                );
                 CDRF_SKIPDEFAULT as LRESULT
             }
             CDDS_POSTPAINT => {
@@ -647,7 +1004,7 @@ fn paint_column_header(cd: &NMCUSTOMDRAW) -> Option<LRESULT> {
                     left: right,
                     ..cd.rc
                 };
-                fill(dc, &filler, PAPER);
+                fill(dc, &filler, t.colors.surface);
                 rule(&filler);
                 CDRF_DODEFAULT as LRESULT
             }
@@ -657,21 +1014,55 @@ fn paint_column_header(cd: &NMCUSTOMDRAW) -> Option<LRESULT> {
 }
 
 pub(super) fn ctl_color(dc: HDC, control: HWND, edit: bool) -> Option<LRESULT> {
-    THEME.with_borrow(|t| {
-        let t = t.as_ref()?;
+    THEME.with_borrow(|theme| {
+        let t = theme.as_ref()?;
+        let c = t.colors;
+        let id = unsafe { GetDlgCtrlID(control) } as u16;
+        let muted = matches!(pane_id(id), Some((_, SUMMARY | SPACE_FREE)));
+        let (brush, bg) = if edit {
+            (t.surface, c.surface)
+        } else if muted {
+            (t.bar, c.bar)
+        } else {
+            (t.paper, c.paper)
+        };
         unsafe {
-            if edit {
-                SetTextColor(dc, INK);
-                SetBkColor(dc, SURFACE);
-                return Some(t.surface as LRESULT);
-            }
-            let id = GetDlgCtrlID(control) as u16;
-            let muted = matches!(pane_id(id), Some((_, SUMMARY)));
-            SetBkMode(dc, TRANSPARENT as i32);
-            SetTextColor(dc, if muted { MUTED } else { INK });
+            SetBkColor(dc, bg);
+            SetTextColor(
+                dc,
+                if id == PROMPT {
+                    c.accent
+                } else if muted {
+                    c.muted
+                } else {
+                    c.ink
+                },
+            );
         }
-        Some(t.paper as LRESULT)
+        Some(brush as LRESULT)
     })
+}
+#[cfg(test)]
+#[test]
+fn narrow_duplicate_names_keep_the_differing_revision() {
+    let one = "Very long drawing reference - revision 01 - exported from project atlas.pdf";
+    let two = one.replace("01", "02");
+    let crop =
+        |s: &str, peer: &str| filename(s, 26, |x| x.chars().count() as i32, |_| Some(peer.into()));
+    assert!(crop(one, &two).contains("01"));
+    assert!(crop(&two, one).contains("02"));
+    assert!(crop(one, &two).ends_with(".pdf"));
+}
+
+#[cfg(test)]
+#[test]
+fn narrow_cells_keep_file_type_and_project() {
+    let crop = |s: &str, path| shortened(s, 22, path, |x| x.chars().count() as i32);
+    let name = crop("West wing ventilation layout - rev 02.pdf.exe", false);
+    assert!(name.ends_with("02.pdf.exe"));
+    let path = crop(r"D:\Clients\Some project\Atlas\Delivery", true);
+    assert!(path.starts_with(r"D:\") && path.ends_with(r"Atlas\Delivery"));
+    assert_eq!(crop("中λ🙂.txt", false), "中λ🙂.txt");
 }
 
 #[cfg(test)]

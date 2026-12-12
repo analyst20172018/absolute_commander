@@ -149,30 +149,7 @@ pub fn text_width(h: HWND, s: &str) -> i32 {
         size.cx
     }
 }
-pub fn wrapped_text_height(h: HWND, text: &str, width: i32) -> i32 {
-    unsafe {
-        let dc = GetDC(h);
-        if dc.is_null() {
-            return 0;
-        }
-        let old = SelectObject(dc, send(h, WM_GETFONT, 0, 0) as HGDIOBJ);
-        let buf = wide(text);
-        let mut bounds = RECT {
-            right: width.max(1),
-            ..Default::default()
-        };
-        let height = DrawTextW(
-            dc,
-            buf.as_ptr(),
-            (buf.len() - 1) as i32,
-            &mut bounds,
-            DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX,
-        );
-        SelectObject(dc, old);
-        ReleaseDC(h, dc);
-        height
-    }
-}
+
 pub fn label(parent: HWND, id: u16, title: &str) -> HWND {
     child(parent, id, "STATIC", title, 0x0080 | 0x0200, 0) // SS_NOPREFIX | SS_CENTERIMAGE
 }
@@ -326,6 +303,7 @@ pub fn focused_row(h: HWND) -> Option<usize> {
     let i = send(h, LVM_GETNEXTITEM, usize::MAX, LVNI_FOCUSED as isize);
     (i >= 0).then_some(i as usize)
 }
+#[cfg(test)]
 pub fn select(h: HWND, row: usize) {
     set_state(
         h,

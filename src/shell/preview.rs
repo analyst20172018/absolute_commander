@@ -36,7 +36,7 @@ pub fn view(owner: isize, path: &Path) -> io::Result<()> {
     super::viewer::show(owner, path, &text, &format!("{details} · Read-only"))
 }
 
-fn preview_text(bytes: &[u8], truncated: bool) -> Option<String> {
+pub(crate) fn preview_text(bytes: &[u8], truncated: bool) -> Option<String> {
     let text = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
         let (pairs, tail) = bytes[2..].as_chunks::<2>();
         if !tail.is_empty() && !truncated {

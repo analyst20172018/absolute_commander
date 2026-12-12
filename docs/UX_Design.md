@@ -1,48 +1,74 @@
 # 4. UX design
 
-**Absolute Commander for Windows** · Design proposal · Usability sessions pending
+**Absolute Commander for Windows** · Desktop workspace and proposed usability study · Participant sessions pending
+
+A coordinator is delivering twelve revised drawings. Two projects have a folder called `Delivery`. One already holds a signed drawing. The workspace should answer three questions as the coordinator works. *Where am I sending these files? Which version am I keeping? What still needs my attention?* [Product vision](Vision.md) · [Product requirements](Product-Requirements.md) · [Walkthrough](#revisions)
 
 ## Implemented desktop workspace
 
-The workspace opens with two folder panes side by side and the left pane active. By default both show the user’s Windows profile folder. To change either location, focus its list and choose **File → Open folder…** (Ctrl+O), or enter a path in that pane and press Enter. Canceling the picker keeps both locations.
+Each pane owns a location, cursor, selection, sort order and scroll position. The **active pane** supplies the files for F5 Copy and F6 Move. When either command is available, a directional arrow leads to the **Destination** in the opposite pane. The PowerShell prompt shows the active folder. Ctrl+V instead pastes into the active folder. Starting a transfer fixes the paths for that operation even if either pane changes later.
 
-Hidden folders appear in both panes and in the folder picker. For example, open **AppData** from the profile folder to browse **Local**, **LocalLow**, or **Roaming**.
-
-To switch drives, press Alt+F1 for the left pane or Alt+F2 for the right pane. A menu opens below that pane’s path field with its current drive checked. Press a drive letter, or use the arrow keys and Enter, to open the drive’s root and focus its file list. Esc returns to the control you started from. Both shortcuts also appear in the **Go** menu and F1 help.
-
-Open a mounted Google Drive folder in either pane. With one file selected, **Rename**, F2, and Shift+F6 act on that file. F5 (**Copy**) and F6 (**Move**) send the selection to the folder open in the opposite pane. Ctrl+C, Ctrl+X, and Ctrl+V work across the two drives. A provider permission error appears on the attempted operation.
-
-If the destination cannot keep a file’s Windows download mark, the progress window offers **Review mark…**. The dialog shows the source and destination and explains that Windows may no longer warn when opening the transferred file. **Copy without mark** keeps the marked original. **Move without mark** removes the original after verification. **Skip** leaves the file in place. Focus starts on **Decide later** and Esc also leaves the decision pending.
-
-An ordinary FAT32 disk shows **Browse only** in the pane’s item summary and accessible list name. Folder navigation, search, and opening files remain available. File-changing controls and transfers involving this pane are disabled.
-
-Longer copies, moves, and clipboard pastes each open a small progress window. It shows the destination, item counts, and bytes transferred for the current file when available. You can keep browsing either folder. Press Ctrl+F6 to cycle between the workspace and visible progress windows, or Ctrl+Shift+F6 to go backwards. Once all items finish or are deliberately skipped, the window closes automatically. The affected folder lists refresh. A quick success finishes without flashing a window. A name conflict shows the window immediately with **Review conflict…**. If the app has a preserved original from an interrupted replacement, **Review recovery…** appears in the workspace.
-
-When deleting a large folder, **Delete progress** opens without moving focus from the workspace. Delete and F8 show the current path and number checked during **Checking files and folders…**, then the number processed out of the total. After Shift+Delete is confirmed, the window shows the current path and a running count as items are permanently deleted. **Stop**, Esc, or closing the progress window requests a stop. The window closes when the worker finishes. Each removed link or junction counts as one item, even if it points to a folder or its target is missing. Its target stays in place. If an offline folder cannot be checked for children, permanent deletion still needs confirmation and Windows can refuse to remove the folder if it contains files. The workspace reports the outcome, and any errors open in a scrollable list with the affected paths.
-
-Press F1 in the workspace to look up shortcuts. From either file list, F3 opens the text viewer and F4 opens the file with its registered Windows editor. F7 opens the new-folder dialog and F8 invokes the same Delete action as the toolbar. Ctrl+R refreshes the active pane. F9 activates the menu bar and F10 exits through the usual close flow.
-
-From either file list, press `Ctrl+\` or Alt+Home to open the root of its drive. Press `Ctrl+Shift+\` to open the same folder in the opposite pane. The active pane keeps focus and its selection. In search results, both commands use the folder where the search started. Press Tab to work in the opposite pane. If its location changed, Alt+Left there returns to its previous folder. Both commands appear in the **Go** menu and F1 help.
-
-Press Ctrl+U in either file list to swap the two folder views. If you start on the left, the folder from the right appears under your keyboard focus on the left. The selection, scroll position, search results, and history move with each folder. Press Ctrl+U again to restore the previous arrangement. The **Go** menu and F1 help also list this shortcut.
-
-The workspace uses native name-entry dialogs for create and rename. An occupied or invalid name returns to the editor with the attempted name retained. Selected names carry a yellow marker and a black outline follows keyboard focus. Both file lists stay visible at narrow widths.
-
-Earlier native builds were exercised with the Atlas handoff, search and **Show in folder**, independent selections, and stopping at a conflict. The linked screens below describe the current workspace for participant sessions.
-
-A coordinator is delivering twelve revised drawings. Two projects have a folder called `Delivery`. One already holds a signed drawing. The interface must answer three questions at the moment each matters. *Where am I sending these files? Which version am I keeping? What still needs my attention?* [Product vision](Vision.md) · [Product requirements](Product-Requirements.md)
-
-The [walkthrough](#revisions) is a clickable paper prototype. Follow the action links to change screens. A moderator can present one screen at a time and advance it when someone points to a control or names a key. All paths, dates, and files below are fictional.
+On first launch, both panes show the Windows profile folder with the left active. To change one location, click its path or press Ctrl+L, then enter a folder and press Enter or **Go**. Esc discards the edit. **File → Open folder…** (Ctrl+O) opens the Windows folder picker. Canceling keeps both locations. Hidden folders such as `AppData` appear in the lists and picker.
 
 ## Workspace and interaction rules
 
-**Folder layout.** Each pane has an editable path and search within that folder. Below a drive root, `..` is the first row in every sort order, even in an empty folder. When you enter a folder, the first row receives the focus outline as soon as the list is ready. The file selection starts empty. Press Down to move from `..` to the first folder or file. If you switch panes or focus another control during loading, focus stays there. Double-click `..` or focus it and press Enter to open the parent in the same pane. The folder you just left is highlighted, so Enter opens it again. Back returns to the previous location. Drive roots and search results omit the `..` row. Item counts and file commands use only the folder contents or search matches. Each pane keeps its own path, selection, and scroll position. Opening a document hands it to its Windows-associated application.
+### Cursor and marks
 
-**Visual style (Highlighter).** The workspace uses a paper-white background, black ink, and Segoe UI. Folder names and command labels use its Semibold face. Filenames, paths, and shortcut hints use Regular. Marker yellow highlights selected names and the **Copy** command while a transfer is possible. Thin rules separate the command bar and the two panes. Secondary text uses a gray with at least 4.5:1 contrast. In Windows contrast themes none of this styling applies, and every control uses standard Windows rendering and system colors.
+**Commander selection** is on by default. Arrows, Home, End, Page Up, Page Down or a click move the cursor without losing marks. The cursor identifies the row for Enter, double-click, F3 View, F4 Edit, Alt+Enter details and Ctrl+Q quick view. Copy, move, cut, rename and delete use the marked set. With no marks, they use the file or folder under the cursor. Rename requires exactly one item.
 
-**Command bar.** The command bar stays in a horizontal row above the panes. Each command shows its name followed by its function key in muted text, for example **Copy F5**. **Copy F5** and **Move F6** sit together alongside **Rename F2** and **Delete… F8**. Copy is filled with marker yellow while the selection can be copied. Unavailable commands are grayed. Buttons are sized to their labels. When the row runs out of space, the shortcut text drops before the command name. In Windows contrast themes, the commands use standard Windows text buttons.
+| In a file list | Result |
+|---|---|
+| Insert / Space | Toggle a mark and advance / toggle in place. A click in the left margin or Ctrl+click also toggles a mark. |
+| Shift+arrows or Shift+click | Add the range to the marks. |
+| Ctrl+A / Esc | Mark every entry / clear marks. Close any active preview or search first. |
+| Num + / Num − | Mark or unmark files by mask, such as `*.pdf` or `A0?.pdf`. The **Edit** menu also offers both commands. |
+| Num * | Invert marks across the list. |
+| Tab | Activate the opposite list, or its path field while it loads. Each pane keeps its marks. |
+| Shift+Tab | With the function keys visible and Move enabled, focus Move. Shift+Tab again reaches Copy. |
 
-**PowerShell command line.** The command field and **Run** share one row below both panes. Press Alt+P to edit a command. Enter or **Run** opens Windows PowerShell in the active pane’s folder and clears the field. Read the output or continue at the PowerShell prompt. If the window cannot open, the draft stays available for correction. Esc in the command field returns focus to the active list and keeps the draft.
+Turn off **Options → Commander selection** for Windows list selection. In this mode, Shift extends a selection and Ctrl+Space toggles the focused row. Batch commands require selected entries. Clipboard and editing keys in text fields operate on text. Returning from a dialog or another application should restore the previous control if available. Holding Enter through a folder change or fast-find confirmation must never open the newly focused file.
+
+### Panel layout and function keys
+
+- **Header.** The active path and current row share a teal accent. A check mark identifies marked rows, with an amber background away from the cursor. A focus border follows the keyboard. A small edge marker identifies the inactive cursor. When a direct transfer is possible, an arrow marks the opposite path. The destination label also appears in the summary when space is tight. Back and Up give way to the path first. Click the header or press Ctrl+L to see and edit the full path.
+- **List.** Segoe UI starts at 15 logical pixels, with heavier folder names and smaller secondary labels. Sizes align right. When a pane shrinks, the time disappears before the date, then the date before the size. Long names keep their tails and extensions where space permits. Search results reserve a column for the parent folder. Alt+Enter opens item details. Click a heading to sort, then click again to reverse. **View** also offers name, date, size and reverse direction, including when a column is hidden.
+- **Footer.** Below each list, the cursor name sits above item or match counts, marked count and the combined size of marked files. Marked folders count separately without scanning their contents. Free space appears when available and room permits. Loading, inaccessible entries, an empty folder and browse-only access have distinct messages.
+- **Function keys.** A clickable strip below PowerShell runs from F1 Help to F10 Exit. F9 reaches the Windows menus. F4 opens the Windows editor registered for the file. Holding Shift changes F6 to Rename, Alt exposes the two drive pickers and Ctrl changes F6 to Transfers. A narrow window keeps the panes side by side and wraps the strip into two rows of five. Ctrl+B hides or restores it. Keyboard shortcuts work with the strip hidden.
+
+The workspace scales with monitor DPI and Windows text size. Windows contrast themes use system colors and native controls. Check for at least 4.5:1 text contrast and 3:1 for essential boundaries. Verify pane identity, cursor and selection without relying on color. [Windows accessibility checklist](https://learn.microsoft.com/en-us/windows/apps/design/accessibility/accessibility-checklist) · [Project UI craft reference](../.agents/skills/ui-craft/references/ui_craft_spacing_color_type_accessibility.md)
+
+### Navigation and finding files
+
+The first row receives the cursor when the folder is ready, unless there is a position to restore. Loading must leave focus in whichever control the user chose meanwhile. Below a drive root, `..` comes first in every sort, even in an empty folder. It never counts as a file or a mark. Enter or double-click opens the parent and points to the folder just left. Drive roots and search results omit `..`. Opening a document uses its Windows association.
+
+| Goal | Interaction |
+|---|---|
+| Go up, back or refresh | Backspace or Alt+Up goes up, Alt+Left goes back and Ctrl+R refreshes. Refresh and sort recover surviving marks and the cursor by path, keeping the cursor visible. |
+| Switch drives | Alt+F1 opens the left drive menu and Alt+F2 the right. The current drive is checked. Choose a letter or use arrows and Enter to open the root. Esc cancels. |
+| Open the root or mirror a location | `Ctrl+\` or Alt+Home opens the drive root. `Ctrl+Shift+\` opens the same folder opposite and keeps focus in the source. Both use the search root when viewing results. Tab and Alt+Left can undo a change in the other pane. |
+| Swap pane contents | Ctrl+U keeps focus on the same side. Each folder takes its selection, scroll position, search results and history with it. |
+| Jump to a known prefix | Ctrl+Shift+F, or Alt+typing when the first key is available, opens **Fast find** in the current list. Type the beginning of a name. Up and Down cycle matches. Ctrl+Enter advances, Ctrl+Shift+Enter goes back. Enter keeps the cursor without opening the item. Esc restores its starting point. **No match** leaves the query editable. Alt menu shortcuts and Alt+P keep their usual actions. |
+| Find names below a folder | Ctrl+F or **Find** opens a search field. Enter searches this folder and its descendants. Results show each match’s parent. **View → Show in folder** takes the cursor to that item. Esc exits results and restores the original list, marks and position. A results list cannot receive a paste or direct transfer. |
+
+### Workspace preferences
+
+Drag the divider or use Ctrl+Left / Right in a list. Ctrl+Num 5 restores equal widths. **Options** offers light and dark workspaces, a blue accent, compact or roomier rows, monospaced filenames, larger or smaller filenames and independent Size and Modified columns in the active pane. **Reset appearance** restores visual defaults and equal widths.
+
+Ctrl+D opens **Folder pairs**. Pin or unpin the current pair or choose a numbered entry to reopen both folders. The menu holds up to ten pairs, with pinned pairs first. If either location is unavailable, the pair stays unopened. **Restore workspace on launch** remembers the last folders, active side, sort orders and available folder cursors on an ordinary launch. Explicit startup paths take priority. Turning restoration off drops unpinned pairs and keeps pinned pairs and appearance settings. Marks and search results stay out of the saved session.
+
+### Previews and text viewer
+
+Press Ctrl+Q in a list to cover the opposite list with a preview. The target path and summary remain visible. Move the source cursor to update the preview without giving up the keyboard or changing marks. Ctrl+Page Up / Down changes PDF pages or scrolls text. Ctrl+Q, Esc or activating the other pane restores its list.
+
+Quick view reads local text and Markdown, supported images and PDF pages. It limits text to the first 64 KiB, media input to 16 MiB and source images to 32 megapixels. Markdown formatting includes headings, bold text, bullets and code blocks. Links, unavailable items, unsupported formats and oversized inputs get an explanation. No external viewer starts automatically.
+
+**F3 View** opens a separate text viewer. The filename and folder appear in the title bar. The window opens large enough to read on the workspace’s monitor and can be resized or maximized. Monospaced text wraps to the available width. Focus starts at the beginning, so Page Down scrolls immediately. Ctrl+A selects the displayed text and Ctrl+C copies the selection. A slim footer identifies the view as read-only and shows the file size or the 64 KiB preview limit. For an empty file, the footer explains the blank page. Esc or the title-bar Close button returns to the same file.
+
+### PowerShell command line
+
+Start typing in either file list to enter a command in the field below the panes. The first character appears at the caret. The monospaced prompt follows the active pane, including the root of a recursive search. Alt+P also focuses the field. Enter or **Run** opens Windows PowerShell in the active pane’s folder and clears the field. If the window cannot open, the draft stays available for correction.
+
+As you type, matching commands from earlier launches appear above the field, most recent first. Use Down or Up to highlight a command and Enter to put it in the field, or click the command. You can edit it before pressing Enter to run it. Esc closes the matches and keeps what you typed. With the matches closed, Esc returns to the active list and keeps the draft.
 
 From either file list or the command field, use these shortcuts to insert one quoted PowerShell argument at the caret. If part of the command is selected, the argument replaces that text. [Far Manager’s insertion shortcuts](https://github.com/FarGroup/FarManager/blob/master/far/FarEng.hlf.m4#L543-L560)
 
@@ -52,146 +78,162 @@ From either file list or the command field, use these shortcuts to insert one qu
 | `Ctrl+Shift+[` or `Ctrl+Shift+]` | The active or opposite pane’s folder path, respectively. |
 | `Ctrl+[` or `Ctrl+]` | The left or right pane’s folder path, respectively. |
 
-**Status beneath the file lists.** Each pane shows its item or match count and how many entries are selected. Switching panes keeps both counts visible. When direct Copy and Move are available, the opposite pane’s summary starts with **Destination**, for example **Destination · 1 item**. The address field shows the destination. If it contains an unsubmitted edit, the summary also shows the open folder. Each transfer button’s accessible name includes the full destination path. Operation messages and **Review recovery…** appear separately.
+### Transfer feedback
 
-**Active folder, selection, and keyboard focus.** Each pane starts with its editable folder path and **Go** button. The active pane’s path uses semibold type, and its file list’s accessible name identifies it as active. Selected names carry a yellow marker. Folders have a trailing `\`. One black focus outline follows the keyboard, including when it rests on an unselected row. Entering a pane’s path, search field, or file list makes that folder active. The accessible names identify the left and right panes even when their paths match. Focusing a shared command keeps the current folder active. When you return from another application, you can continue in the same list, field, or button if it is still available. Starting a transfer fixes the selected items and target even if the user later changes folders.
+F5, F6 and clipboard pastes run while both panes remain usable. A quick success skips the progress window. Longer operations show the destination, current file, bytes and percentage when available, verification and counts by outcome. Ctrl+F6 cycles between the workspace and visible progress windows. Ctrl+Shift+F6 goes backwards. A decision brings up the progress window without taking focus. A single remaining name conflict expands inside it. **Review conflict…** opens the comparison when a decision has been deferred or other work is pending.
 
-**File list and typography.** Filenames and command labels start at 16 logical pixels and scale with the user's Windows text size. Pane details and column headings use 13 logical pixels. Column headings are lowercase and muted, with a ↑ or ↓ on the sorted column. Align names left, sizes right, and dates in a consistent column. Use system contrast-theme colors, visible borders for focus, and text alongside status icons. Aim for at least 4.5:1 text contrast and 3:1 for essential control boundaries. When columns no longer fit, drop secondary metadata from the list first and keep it available in item details. Preserve extensions and the distinguishing parts of both paths. Full paths must be reachable by keyboard. [Windows accessibility checklist](https://learn.microsoft.com/en-us/windows/apps/design/accessibility/accessibility-checklist) · [Project UI craft reference](../.agents/skills/ui-craft/references/ui_craft_spacing_color_type_accessibility.md)
+After completion or deliberate skips, the progress window closes and affected lists refresh. The receiving folder shows how many items arrived. A result above PowerShell gives counts, destination and the actual new name after **Keep both**. **Details…** shows per-item outcomes and both paths, with paging through recent transfers in this session. **Reveal** focuses an arrival, preferring a renamed file. **Dismiss** removes the newest result. A skipped file alone never offers Reveal. A stopped transfer identifies itself as stopped.
 
-**Text viewer.** The filename and folder appear in the title bar. The window opens large enough to read on the workspace’s monitor and can be resized or maximized. Monospaced text wraps to the available width. Focus starts at the beginning, so Page Down scrolls immediately. Ctrl+A selects the displayed text and Ctrl+C copies the selection. A slim footer identifies the view as read-only and shows the file size or the 64 KiB preview limit. For an empty file, the footer explains the blank page. Esc or the title-bar Close button returns to the same file.
+If the destination cannot keep a file’s Windows download mark, the progress window offers **Review mark…**. The dialog shows the source and destination and explains that Windows may no longer warn when opening the transferred file. **Copy without mark** keeps the marked original. **Move without mark** removes the original after verification. **Skip** leaves the file in place. Focus starts on **Decide later** and Esc also leaves the decision pending.
 
 ## Walkthrough
+
+These linked screens form a paper exercise. A moderator can present one screen at a time and advance it when someone points to a control or names a key. All paths, dates, sizes and files are fictional. The mocks abbreviate unchanged controls. `›` indicates the active cursor and `✓` a mark. A marked cursor keeps its check and gains the focus border.
 
 ### Revisions
 
 ~~~text
-C:\Atlas\Revisions [Go]                      C:\Atlas\Revisions [Go]
-Name ↑                       Size            Name ↑                      Size
-..                                           ..
-A01.pdf                    321 KB            A01.pdf                   321 KB
-A02.pdf                    408 KB            A02.pdf                   408 KB
-⋮                                            ⋮
-A12.pdf                    612 KB            A12.pdf                   612 KB
+File    Edit    View    Go    Options    Help
 
-12 items                                     12 items
+← ↑  C:\Atlas\Revisions       Find  │ ← ↑  C:\Atlas\Revisions       Find
+    Name ↑                    Size  │     Name ↑                    Size
+› ↰ ..                              │   ↰ ..
+    A01.pdf               321.0 KB  │     A01.pdf               321.0 KB
+    A02.pdf               408.0 KB  │     A02.pdf               408.0 KB
+    ⋮                               │     ⋮
+    A12.pdf               612.0 KB  │     A12.pdf               612.0 KB
+..                                  │ ..
+12 items                            │ 12 items
+
+PS C:\Atlas\Revisions>                                             [Run]
+F1 Help   F2 Rename   F3 View   F4 Edit   F5 Copy
+F6 Move   F7 Folder   F8 Delete F9 Menu   F10 Exit
 ~~~
 
-The fixture starts the app in the revisions folder. Focus the right file list to choose where to deliver the drawings.
+The fixture opens both panes in Revisions. Press Tab to activate the right pane and choose where to deliver the drawings.
 
 [Open folder in the right pane (Ctrl+O)](#choose-a-folder)
 
 ### Choose a folder
 
-The folder picker shows two destinations named **Delivery** with different parents. Choose one to display it in the right pane. Then focus the left list and press Ctrl+A to select the twelve revisions. Canceling returns to the previous workspace with both paths and selections intact.
+The picker shows two folders named **Delivery** under different projects. Choose one, press Tab to return to the left list and press Ctrl+A to mark all twelve revisions. Canceling keeps both locations and mark sets.
 
-[Choose D:\Atlas\Delivery and select the revisions](#atlas-workspace) · [Choose D:\Orion\Delivery and select the revisions](#orion-workspace)
+[Choose D:\Atlas\Delivery and mark the revisions](#atlas-workspace) · [Choose D:\Orion\Delivery and mark the revisions](#orion-workspace)
 
 ### Atlas workspace
 
 ~~~text
-[Back] [Refresh] [F7 New folder]   [F5 Copy] [F6 Move] [F2 Rename] [F8 Delete…]
+← ↑  C:\Atlas\Revisions                      Find  │ ← ↑  D:\Atlas\Delivery          → Destination  Find
+    Name ↑           Modified                Size  │     Name ↑           Modified                 Size
+› ↰ ..                                             │   ↰ ..
+✓   A01.pdf          25 Nov 2026  14:01  321.0 KB  │     A12.pdf          18 Nov 2026  09:30   584.0 KB
+✓   A02.pdf          25 Nov 2026  14:02  408.0 KB  │
+    ⋮                                              │
+✓   A12.pdf          25 Nov 2026  14:10  612.0 KB  │
+..                                                 │ ..
+12 items · 12 marked · 5.2 MB          96.00 GB free │ 1 item                                20.00 GB free
 
-C:\Atlas\Revisions [Go]                                    D:\Atlas\Delivery [Go]
-Name ↑                       Size                          Name ↑              Size
-  ..                                                       ..
-✓ A01.pdf                  321 KB                          A12.pdf           584 KB
-✓ A02.pdf                  408 KB
-  ⋮
-✓ A12.pdf                  612 KB
-
-12 items · 12 selected                                     Destination · 1 item
+PS C:\Atlas\Revisions>                                                                             [Run]
+F1 Help   F2 Rename   F3 View   F4 Edit   F5 Copy →   F6 Move →   F7 Folder   F8 Delete   F9 Menu   F10 Exit
 ~~~
 
-With files selected for transfer, press Shift+Tab from the active list to focus **Move**, then Shift+Tab again to focus **Copy**. Both commands use the selection in the active pane.
+The cursor can remain on `..`. The twelve checks determine the batch. F5 sends those files to **D:\Atlas\Delivery**. To inspect the target with the keyboard, Shift+Tab reaches Move and Shift+Tab again reaches Copy. The accessible names include the item count and full destination.
 
-[Copy](#drive-disconnected) · [Choose another destination in the right pane](#choose-a-folder) · [View narrow layout](#narrow-workspace)
+[F5 Copy](#drive-disconnected) · [Choose another destination in the right pane](#choose-a-folder) · [View narrow layout](#narrow-workspace)
 
 ### Narrow workspace
 
 ~~~text
-[Back] [Refresh] [F7 New folder]
-[F5 Copy] [F6 Move] [F2 Rename] [F8 Delete…]
+C:\Atlas\Revisions  Find │ D:\Atlas\Delivery → Find
+    Name ↑               │     Name ↑
+› ↰ ..                   │   ↰ ..
+✓   A01.pdf              │     A12.pdf
+✓   A02.pdf              │
+    ⋮                    │
+✓   A12.pdf              │
+..                       │ ..
+12 items · 12 marked     │ Destination · 1 item
+5.2 MB                   │
 
-C:\Atlas\Revisions [Go]  D:\Atlas\Delivery [Go]
-Name ↑                   Name ↑
-  ..                     ..
-✓ A01.pdf                A12.pdf
-✓ A02.pdf
-  ⋮
-✓ A12.pdf
-
-12 items · 12 selected   Destination · 1 item
+PS C:\Atlas\Revisions>                       [Run]
+F1 Help   F2 Rename   F3 View   F4 Edit   F5 Copy
+F6 Move   F7 Folder   F8 Delete F9 Menu   F10 Exit
 ~~~
 
-When the toolbar needs a second row, the four selection commands move together. Button padding shrinks first, and shortcut labels appear wherever they fit. Both file lists stay side by side as the window narrows. Give filenames priority when space for metadata runs out. Both paths remain editable so the user can distinguish the project names at enlarged text sizes.
+The pane summaries can wrap. The path, cursor name, marked count and direction remain available when there is no room for free space or metadata. Ctrl+L shows the full editable path.
 
-[Focus the Delivery list](#delivery-list) · [Copy](#drive-disconnected) · [View wide layout](#atlas-workspace)
+[Tab to the Delivery list](#delivery-list) · [F5 Copy](#drive-disconnected) · [View wide layout](#atlas-workspace)
 
 ### Delivery list
 
 ~~~text
-[Back] [Refresh] [F7 New folder]
-[F5 Copy] [F6 Move] [F2 Rename] [F8 Delete…]
+C:\Atlas\Revisions  Find │ D:\Atlas\Delivery   Find
+    Name ↑               │     Name ↑
+  ↰ ..                   │ › ↰ ..
+✓   A01.pdf              │     A12.pdf
+✓   A02.pdf              │
+    ⋮                    │
+✓   A12.pdf              │
+..                       │ ..
+12 items · 12 marked     │ 1 item
+5.2 MB                   │
 
-C:\Atlas\Revisions [Go]  D:\Atlas\Delivery [Go]
-Name ↑                   Name ↑
-  ..                     ..
-✓ A01.pdf                A12.pdf
-✓ A02.pdf
-  ⋮
-✓ A12.pdf
-
-12 items · 12 selected   1 item
+PS D:\Atlas\Delivery>                        [Run]
+F1 Help   F2 Rename   F3 View   F4 Edit   F5 Copy
+F6 Move   F7 Folder   F8 Delete F9 Menu   F10 Exit
 ~~~
 
-The twelve revisions stay selected in the left pane. Entering Delivery makes it the target for a clipboard paste. Its direct Copy and Move commands become available when an item in Delivery is selected and then point back to Revisions.
+The twelve left marks stay intact. The right pane now receives clipboard pastes. With no marks and its cursor on `..`, F5 and F6 are disabled. Press Down to point at the signed `A12.pdf`. The direction reverses and **C:\Atlas\Revisions** becomes the direct destination. Tab returns to the twelve marked files.
 
-[Return focus to the selected revisions](#narrow-workspace)
+[Return focus to the marked revisions](#narrow-workspace)
 
 ### Orion workspace
 
-The active pane shows **C:\Atlas\Revisions**, with twelve source files selected. The opposite pane shows **D:\Orion\Delivery**. The second folder contains the Orion delivery notes. This is a valid local destination. The application cannot infer which project the user meant.
+The left pane still has twelve marked files. The right header now reads **D:\Orion\Delivery → Destination**. That folder contains Orion delivery notes. It is a valid local destination. The application cannot infer which project the coordinator meant.
 
-[Copy](#orion-result) · [Choose another destination in the right pane](#choose-a-folder)
+[F5 Copy](#orion-result) · [Choose another destination in the right pane](#choose-a-folder)
 
 ### Orion result
 
-Progress closes. The twelve copied files appear in **D:\Orion\Delivery**. The Atlas delivery folder still contains only its signed drawing. The operation succeeded in the folder marked **Destination**. In the study, record this as a wrong-destination handoff. Resetting the paper exercise restores its starting fixture.
+~~~text
+12 copied · D:\Orion\Delivery                      [Details…] [Reveal] [Dismiss]
+~~~
+
+The signed drawing is still the only file in Atlas Delivery. Record this as a wrong-destination handoff. Resetting the paper exercise restores its starting fixture.
 
 [Restart walkthrough](#revisions)
 
 ### Drive disconnected
 
 ~~~text
-Copy to D:\Atlas\Delivery                    9 copied · 3 unfinished
-Delivery drive disconnected.
-
-A10.pdf               Copy interrupted
-A11.pdf               Waiting for drive
-A12.pdf               Waiting for drive
-
-Reconnect the delivery drive to retry the 3 unfinished files.
+Copying files
+To D:\Atlas\Delivery
+Couldn’t finish transferring A10.pdf
+9 copied · 3 unfinished
 [Details…]   [Retry unfinished]   [Close]
 ~~~
 
-The window stays open with the completed count. **Details…** lists the unfinished files, their paths, and the reason for each failure. Choose **Retry unfinished** after reconnecting, or **Close** to dismiss the result. A partially written item is unfinished. A different device assigned `D:` leaves the transfer waiting. The next transition is a moderator event.
+In this scenario the moderator disconnects the drive during `A10.pdf`. **Details…** identifies the partial copy and the remaining files, `A11.pdf` and `A12.pdf`, with paths and reasons. A partial write is unfinished. Close dismisses the progress window. Keep it open to retry.
 
 [Reconnect the original drive](#drive-reconnected)
 
 ### Drive reconnected
 
-**D:\Atlas\Delivery is available · 3 unfinished.** Nine completed files keep their outcomes. Retry rechecks the remaining sources and destination, including any file that appeared while the drive was away.
+Reconnect the original destination before choosing **Retry unfinished**. The nine copies keep their outcomes. Retry rechecks the remaining sources and destination, including any file that appeared while the drive was away. Reusing the same drive letter for a different device cannot authorize the retry.
 
-[Retry 3 unfinished files](#transfer-needs-attention)
+[Retry three unfinished files](#compare-versions)
 
 ### Transfer needs attention
 
 ~~~text
-Copy to D:\Atlas\Delivery                   11 copied · 1 needs a decision
-A12.pdf already exists in D:\Atlas\Delivery.              [Review conflict…]
+Copying files
+To D:\Atlas\Delivery
+A name is already in use: A12.pdf
+11 copied · 1 needs a decision
+[Review conflict…]                                      [Stop]
 ~~~
 
-A background conflict announces the change once and leaves keyboard focus where it was. Other independent items can finish. If the drive stays connected, the Atlas copy reaches this same state directly.
+This is the deferred state after **Decide later**. The original decision remains available. Other independent items can finish while a conflict waits. Ctrl+F6 reaches the progress window from the workspace.
 
 [Review conflict…](#compare-versions)
 
@@ -199,16 +241,19 @@ A background conflict announces the change once and leaves keyboard focus where 
 
 ~~~text
 A12.pdf already exists
+11 copied · 1 needs a decision
 
-Incoming revision                    Existing file
-C:\Atlas\Revisions\A12.pdf           D:\Atlas\Delivery\A12.pdf
-25 Nov 2026  14:10 · 612 KB          18 Nov 2026  09:30 · 584 KB
+Incoming · 612.0 KB · 25 Nov 2026  14:10 · newer, larger
+C:\Atlas\Revisions\A12.pdf
 
-[Keep both]     [Skip]                          [Replace existing file]
-                                                        [Decide later]
+Existing · 584.0 KB · 18 Nov 2026  09:30
+D:\Atlas\Delivery\A12.pdf
+
+Keep both will try A12 (2).pdf. The final name may change.
+[Keep both]   [Skip]   [Decide later]      [Replace existing file]
 ~~~
 
-On narrow screens the two labeled file descriptions stack. Put initial focus on **Keep both** and separate the destructive choice. **Decide later** or Esc closes the comparison and leaves the decision pending. You can return to **Review conflict…** in the transfer window when ready. Folder collisions and file/folder mismatches offer **Keep both** or **Skip**. Replacing a file through another path to itself is unavailable.
+When one name conflict remains, this comparison appears in the progress window without moving focus out of the workspace. On entering the comparison, **Keep both** receives focus. **Decide later** or Esc leaves the decision pending. Compare both paths, sizes and dates. The suggested name is provisional. Folder collisions and file/folder mismatches offer **Keep both** or **Skip**. Replacing a file through another path to itself is unavailable.
 
 On a writable Google Drive mount, **Replace existing file** updates the reviewed Drive file with the incoming contents. If the destination changed while the comparison was open, review the new version before replacing it. After an interrupted replacement, **Review recovery…** shows where the previous contents were saved locally. If the Drive file has since changed, that local copy lets you recover the previous contents while preserving the later edit.
 
@@ -216,19 +261,31 @@ On a writable Google Drive mount, **Replace existing file** updates the reviewed
 
 ### Both versions kept
 
-Progress closes as the last copy finishes. In **D:\Atlas\Delivery**, `A12 (2).pdf` appears beside the original `A12.pdf`. The folder now holds thirteen files. The source still holds twelve.
+~~~text
+12 copied · Kept as A12 (2).pdf · D:\Atlas\Delivery     [Details…] [Reveal] [Dismiss]
+~~~
+
+**Reveal** focuses `A12 (2).pdf` beside the original signed `A12.pdf`. The destination now holds thirteen files. All twelve sources remain intact.
 
 [Restart walkthrough](#revisions)
 
 ### Revision skipped
 
-Progress closes after the user skips `A12.pdf`. The delivery contains the signed file and eleven revisions.
+~~~text
+11 copied · 1 skipped · D:\Atlas\Delivery              [Details…] [Reveal] [Dismiss]
+~~~
+
+The delivery contains the signed file and eleven revisions. **Details…** identifies the skipped revision. Reveal points to a file that arrived.
 
 [Restart walkthrough](#revisions)
 
 ### Existing file replaced
 
-Progress closes after the replacement finishes. The replacement is one of the twelve copies. `D:\Atlas\Delivery\A12.pdf` now contains the incoming revision. For this handoff, the signed version has been lost.
+~~~text
+12 copied · D:\Atlas\Delivery                         [Details…] [Reveal] [Dismiss]
+~~~
+
+`D:\Atlas\Delivery\A12.pdf` now contains the incoming revision. For this handoff, the signed version has been lost. The copy count alone cannot establish that the delivery is correct.
 
 [Restart walkthrough](#revisions)
 
@@ -236,15 +293,17 @@ Progress closes after the replacement finishes. The replacement is one of the tw
 
 | Action | Interaction and feedback |
 |---|---|
-| Navigate or search | Press Backspace in either file list to go up one folder. At a drive root, the pane stays there. Alt+Left goes back, Alt+Up goes to the parent, and Ctrl+L edits the active path. Ctrl+F opens a labeled **Search this folder** field. Search filenames in the current folder and its descendants. Show the search root, parent path for each match, **Show in folder**, and a scoped empty state such as **No names match “roof” in C:\Atlas**. Pasting files from results requires choosing a real destination. |
-| Sort | Click a column header or focus it and press Enter to sort by name, modification date, or size. Activate it again to reverse the direction. The **View** menu offers the same sorting options when columns are hidden. Expose both field and direction to Narrator. |
-| Select, open, and transfer | Press Tab from either file list to focus the opposite list and activate its pane. If the opposite list is still loading, focus goes to its path field. In other controls, Tab advances through the controls and Shift+Tab goes back. Arrows navigate rows, Shift+arrows extend a range, and Ctrl+arrows followed by Ctrl+Space toggle a nonadjacent item. Enter opens the focused item. The named direct commands work by click or keyboard. Ctrl+C/X copy or cut selected files, and Ctrl+V pastes into the active folder. In a path, search, or rename field, clipboard and editing keys act on text. |
-| Create or rename | F7, Ctrl+Shift+N, or **New folder** opens the name dialog. Select one item and press F2 or Shift+F6 to rename it. Enter commits. Esc cancels and returns to the list. An occupied name can be corrected. On success, focus the new or renamed row. |
-| Move, stop, and retry | **Move** uses the same named destination as Copy. Stopping a transfer prevents further work. The window closes once the current operation settles, unless a retained original or an uncertain outcome needs inspection. Items already copied or moved stay in place. If copying succeeded but removing the source failed, show **Copied, original remains** and both paths. Offer to finish the move after rechecking both files. A full drive or access error identifies the affected file. Choose **Retry unfinished** when the problem is resolved, or choose **Close**. |
-| Delete | Label a recoverable action **Move to Recycle Bin**. If recycling is unavailable, ask before permanently deleting the affected items. Shift+Delete in a file list opens one confirmation for the selected paths. Explain that selected folders and their contents will bypass the Recycle Bin and deletion cannot be undone. Focus **Cancel** initially. Esc cancels. **Permanently delete** starts removal. After deletion, focus the next surviving row or the empty folder list. |
-| Unsupported or unsafe destination | A network path gets an explanation and leaves the path field editable. Reject copying a folder inside itself before writing. When recursive work skips a link, report its path and reason in the result. If the source and destination identify the same file, a move leaves it in place. |
+| Clipboard | Ctrl+C copies files, Ctrl+X cuts and Ctrl+V pastes into the active folder. A writable mounted Google Drive folder can participate on either side. An attempted operation reports provider permission errors. |
+| Create or rename | F7 or Ctrl+Shift+N opens **New folder**. F2 or Shift+F6 renames one item. Enter commits. Esc cancels. An occupied or invalid name returns to the editor with the attempted name intact. On success the cursor moves to the new or renamed row. |
+| Move, stop and retry | **Stop** requests a halt. Completed items stay in place. A retained original or uncertain outcome needs inspection. If source removal failed after copying, **Copied, original remains** identifies the affected item. **Finish move…** asks before rechecking both files and removing the original. For a full disk or access error, inspect **Details…**, correct the problem and choose **Retry unfinished**. |
+| Delete | F8 or Delete requests recycling where available. If recycling is unavailable, confirm before permanent deletion. Shift+Delete opens one confirmation for the affected paths. It explains that folders and contents bypass the Recycle Bin and cannot be recovered through it. **Cancel** starts focused. Esc cancels. **Permanently delete** starts removal. |
+| Unsupported or unsafe destination | A network path gets an explanation and leaves the path field editable. Reject copying a folder inside itself before writing. When recursive work skips a link, report its path and reason. A move onto the same file leaves it in place. |
 
-Opening a menu or dialog places focus inside it. In Narrator, entering a list announces its folder and selection count. The transfer button’s accessible name includes the verb, count, and destination. Announce a decision or completion once. Ctrl+F6 reaches an open progress window. Tab moves between its available controls. [Windows keyboard interactions](https://learn.microsoft.com/en-us/windows/apps/develop/input/keyboard-interactions) · [File Explorer shortcuts](https://support.microsoft.com/en-us/accessibility/windows/keyboard-shortcuts-in-windows)
+An ordinary FAT32 disk shows **Browse only** in the pane’s item summary and accessible list name. Folder navigation, search, and opening files remain available. File-changing controls and transfers involving this pane are disabled.
+
+When deleting a large folder, **Delete progress** opens without moving focus from the workspace. Delete and F8 show the current path and number checked during **Checking files and folders…**, then the number processed out of the total. After Shift+Delete is confirmed, the window shows the current path and a running count as items are permanently deleted. **Stop**, Esc, or closing the progress window requests a stop. The window closes when the worker finishes. Each removed link or junction counts as one item, even if it points to a folder or its target is missing. Its target stays in place. If an offline folder cannot be checked for children, permanent deletion still needs confirmation and Windows can refuse to remove the folder if it contains files. The workspace reports the outcome, and any errors open in a scrollable list with the affected paths.
+
+Opening a menu or dialog places focus inside it. In Narrator, check the side, active folder and selection count on entry and the verb, count and destination of transfer commands. Check that each decision or completion is announced once. Tab moves through available controls in progress windows. [Windows keyboard interactions](https://learn.microsoft.com/en-us/windows/apps/develop/input/keyboard-interactions) · [File Explorer shortcuts](https://support.microsoft.com/en-us/accessibility/windows/keyboard-shortcuts-in-windows)
 
 ## Usability tests
 
@@ -276,6 +335,11 @@ Use the linked screens for an untimed first pass. Give the participant only the 
 
 ### Windows accessibility and release checks
 
-Run the handoff on a Windows build with keyboard alone, then with Narrator, a contrast theme, enlarged system text, and a narrow snapped window. Select twelve files in one folder and one in the other. From the twelve-file list, press Tab twice. Check which list holds focus and which folder will receive the files after each switch. Both footers should still show their own selections, and both lists should retain their scroll positions. Press Shift+Tab twice to focus Copy and verify that it names the twelve files and the other folder. Check that a successful copy, move, or clipboard paste closes its progress window while both folder lists stay usable. Start two transfers and verify that each window closes independently. Trigger a conflict and resolve it. Disconnect the destination during another transfer and retry after reconnection. Verify focus restoration, audible folder identity, readable paths and extensions, reachable actions, and truthful per-item outcomes. Repeat with a full drive, a failed source removal after a move, and a permanent-delete decision canceled from the keyboard.
+Run the handoff with the keyboard alone, then with Narrator, a contrast theme, enlarged system text and a narrow snapped window.
+
+- Mark twelve files on one side and one on the other. Press Tab twice. Check the cursor, marks, scroll positions, prompt and transfer direction after each switch. Shift+Tab twice should reach Copy when Move is enabled. Verify the count and full destination. Repeat with the strip hidden using F5 and **Edit**.
+- Search, cancel, sort and refresh. Check for lost marks or accidental opens. Try a prefix with several matches and one with none. Type in the list, insert a quoted name and accept a history suggestion. Check that the command waits for a separate Enter to run.
+- Page a PDF, change the source cursor and close quick view. Verify the other list and marks. Resize the panes, change appearance, pin a folder pair and restart. Verify restoration on an ordinary launch and the behavior with explicit startup paths.
+- Start two transfers, switch windows and verify independent completion. Resolve a conflict after deferring it. Compare the final name and **Reveal** with the files on disk. Disconnect a destination and retry after reconnection. Repeat with a full drive, failed source removal after a move and permanent deletion canceled from the keyboard.
 
 For each issue record the build, task, input mode, observed result, expected result, and severity. A destructive mismatch, a false completion report, or a step inaccessible by keyboard or Narrator blocks release. Retest the affected path and record the outcome. Timing, assistive-technology behavior, and file integrity require the runnable build. Participant findings and release evidence are pending.

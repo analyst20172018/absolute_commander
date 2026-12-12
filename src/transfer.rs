@@ -92,6 +92,8 @@ pub struct FileInfo {
 pub struct Conflict {
     pub incoming: FileInfo,
     pub existing: FileInfo,
+    /// Advisory only. Another process can claim this name before publication.
+    pub suggested: Option<PathBuf>,
     pub choices: Vec<Choice>,
 }
 #[derive(Clone, Debug)]
@@ -187,10 +189,17 @@ impl Outbox {
             };
             out.push(Event::Item(row));
         }
+        // A terminal summary lets the UI release the job immediately. Don't
+        // let it overtake actual names, skips or failures in a later row page.
+        // Live byte counts and other jobs must still make progress.
+        let Changes { rows, totals, .. } = &mut *changes;
         out.extend(
-            std::mem::take(&mut changes.totals)
-                .into_values()
-                .map(Event::Summary),
+            totals
+                .extract_if(.., |id, s| {
+                    s.working + s.queued > 0
+                        || rows.range((*id, 0)..=(*id, u64::MAX)).next().is_none()
+                })
+                .map(|(_, summary)| Event::Summary(summary)),
         );
         out
     }
@@ -1041,6 +1050,7 @@ fn process(j: &mut Job, ix: usize, receipts: Option<&Receipts>, events: &Outbox)
             j.items[ix].record.decision = Some(Decision::NameConflict(Conflict {
                 incoming: bound.info.clone(),
                 existing: other.info.clone(),
+                suggested: suggested_name(&target, bound.info.is_dir, &j.stop),
                 choices,
             }));
             j.items[ix].review = Some(review);
@@ -1317,6 +1327,23 @@ fn complete_file(
     }
     done(j, ix, replaced);
 }
+// Keep the preview on the worker, bounded even on a directory full of
+// duplicates. The actual operation still uses exclusive creation/rename.
+fn suggested_name(path: &Path, is_dir: bool, stop: &AtomicBool) -> Option<PathBuf> {
+    for index in 2..=32 {
+        if stop.load(Ordering::Acquire) {
+            return None;
+        }
+        let candidate = numbered(path, index, is_dir);
+        match fs::symlink_metadata(&candidate) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(candidate),
+            Err(_) => return None,
+            Ok(_) => {}
+        }
+    }
+    None
+}
+
 fn claim(
     path: &Path,
     keep_both: bool,

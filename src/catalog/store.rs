@@ -224,6 +224,71 @@ impl Snapshot {
         Ok(paths)
     }
 
+    /// Search the frozen display order from the requested row and wrap once.
+    /// Prefixes treat brackets and SQL metacharacters as literal filename text.
+    pub(super) fn find_prefix(
+        &self,
+        prefix: &str,
+        start: usize,
+        backwards: bool,
+    ) -> rusqlite::Result<Option<usize>> {
+        let mut query = self.connection.prepare_cached(if backwards {
+            "SELECT o.rank-1 FROM ordering o JOIN entries e ON e.id=o.entry_id
+             WHERE o.rank BETWEEN ?1 AND ?2 AND instr(e.folded,?3)=1 ORDER BY o.rank DESC LIMIT 1"
+        } else {
+            "SELECT o.rank-1 FROM ordering o JOIN entries e ON e.id=o.entry_id
+             WHERE o.rank BETWEEN ?1 AND ?2 AND instr(e.folded,?3)=1 ORDER BY o.rank LIMIT 1"
+        })?;
+        let start = start as i64 + 1;
+        let ranges = if backwards {
+            [(1, start), (start + 1, i64::MAX)]
+        } else {
+            [(start, i64::MAX), (1, start - 1)]
+        };
+        for (lo, hi) in ranges {
+            let hit = query
+                .query_row(params![lo, hi, prefix], |row| row.get(0))
+                .optional()?;
+            if hit.is_some() {
+                return Ok(hit);
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn matching_files(&self, mask: &str) -> rusqlite::Result<Vec<usize>> {
+        // SQLite GLOB already provides * and ? on Unicode characters. Windows
+        // bracketed names are common, so do not interpret character classes.
+        let pattern = mask.replace('[', "[[]");
+        let mut query = self.connection.prepare_cached(
+            "SELECT o.rank-1 FROM ordering o JOIN entries e ON e.id=o.entry_id
+             WHERE e.directory=0 AND e.folded GLOB ?1 ORDER BY o.rank",
+        )?;
+        query.query_map([pattern], |row| row.get(0))?.collect()
+    }
+
+    pub(super) fn selected_totals(
+        &self,
+        ranges: &[(usize, usize)],
+    ) -> rusqlite::Result<(u64, usize)> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT e.directory,e.size FROM ordering o JOIN entries e ON e.id=o.entry_id
+             WHERE o.rank BETWEEN ?1 AND ?2",
+        )?;
+        let (mut bytes, mut folders) = (0u64, 0);
+        for &(from, through) in ranges {
+            let mut rows = query.query([from as i64 + 1, through as i64 + 1])?;
+            while let Some(row) = rows.next()? {
+                if row.get::<_, bool>(0)? {
+                    folders += 1;
+                } else {
+                    bytes = bytes.saturating_add(u64::from_be_bytes(row.get(1)?));
+                }
+            }
+        }
+        Ok((bytes, folders))
+    }
+
     pub(super) fn indices_for_paths(&self, paths: &[PathBuf]) -> rusqlite::Result<Vec<usize>> {
         let mut lookup = self.connection.prepare_cached(
             "SELECT o.rank-1 FROM entries e JOIN ordering o ON o.entry_id=e.id WHERE e.path=?1",

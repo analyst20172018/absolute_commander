@@ -2,13 +2,15 @@ use super::*;
 use std::{fs, thread};
 
 mod command_line;
+mod commander;
 mod permanent_delete;
+mod workspace_typing;
 
 fn press(app: &mut App, key: u16) -> bool {
     press_with(app, key, &[], false)
 }
 
-fn press_with(app: &mut App, key: u16, modifiers: &[u16], repeat: bool) -> bool {
+pub(super) fn press_with(app: &mut App, key: u16, modifiers: &[u16], repeat: bool) -> bool {
     press_scan_code(app, key, 0, modifiers, repeat)
 }
 
@@ -39,7 +41,7 @@ fn press_scan_code(app: &mut App, key: u16, scan: u8, modifiers: &[u16], repeat:
     handled
 }
 
-fn finish_scans(app: &mut App) {
+pub(super) fn finish_scans(app: &mut App) {
     let start = Instant::now();
     while app.panes.iter().any(|pane| pane.listing) {
         assert!(start.elapsed() < Duration::from_secs(10), "scan timed out");
@@ -48,7 +50,7 @@ fn finish_scans(app: &mut App) {
     }
 }
 
-fn temp_root(label: &str) -> PathBuf {
+pub(super) fn temp_root(label: &str) -> PathBuf {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -56,7 +58,7 @@ fn temp_root(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!("absolute-{label}-{unique}"))
 }
 
-fn test_workspace() -> App {
+pub(super) fn test_workspace() -> App {
     let classes = INITCOMMONCONTROLSEX {
         dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
         dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS,
@@ -90,7 +92,7 @@ fn test_workspace() -> App {
     App::new(window, 0, Vec::new())
 }
 
-fn close_test_workspace(app: App) {
+pub(super) fn close_test_workspace(app: App) {
     let window = app.hwnd;
     drop(app);
     DISPLAY.with(|d| d.borrow_mut().take());
@@ -140,7 +142,7 @@ fn pane_footers_keep_their_counts_and_follow_the_transfer_direction() {
         for (active, target) in [(0, "east"), (1, "west")] {
             app.handle(Input::Focus(active));
             let destination = &app.panes[1 - active];
-            assert!(caption(destination.summary).starts_with("Destination"));
+            assert!(caption(destination.header).contains("Destination"));
             assert!(caption(destination.path_edit).ends_with(target));
             assert!(!caption(app.panes[active].summary).contains("Destination"));
             let notice = bounds(app.status);
@@ -153,18 +155,22 @@ fn pane_footers_keep_their_counts_and_follow_the_transfer_direction() {
             }
             let edit = bounds(app.command_edit);
             let run = bounds(app.run_command);
-            assert_eq!(edit.left, bounds(app.panes[0].list).left);
+            assert_eq!(bounds(app.prompt).left, bounds(app.panes[0].list).left);
+            assert_eq!(edit.left, bounds(app.prompt).right);
+            assert!(caption(app.prompt).starts_with(" PS "));
             assert!(edit.right - edit.left >= 140 && edit.right < run.left);
-            assert_eq!(edit.top, run.top);
+            assert!(edit.top >= run.top && edit.bottom <= run.bottom);
             assert!(edit.top - notice.bottom < edit.bottom - edit.top);
-            for (p, selected) in app.panes.iter().zip(["2 selected", "1 selected"]) {
+            for (p, selected) in app.panes.iter().zip(["2 marked", "1 marked"]) {
                 assert!(caption(p.summary).contains(selected));
-                let path = bounds(p.path_edit);
-                let toolbar_bottom = bounds(app.delete_btn).bottom;
-                assert!(path.top >= toolbar_bottom);
-                assert!(path.top - toolbar_bottom < path.bottom - path.top);
+                let path = bounds(p.header);
+                assert!(shown(p.header) && !shown(p.query_edit));
+                assert!(bounds(app.delete_btn).top >= edit.bottom);
                 let list = bounds(p.list);
+                assert!(path.bottom <= list.top);
                 assert!(list.bottom - list.top >= 60);
+                // One logical pixel separates the list from its cursor line.
+                assert_eq!(bounds(p.detail).top - list.bottom, app.px(1));
                 let summary = bounds(p.summary);
                 assert!(list.bottom <= summary.top);
                 assert!(list.left <= summary.left && summary.right <= list.right);
@@ -175,13 +181,13 @@ fn pane_footers_keep_their_counts_and_follow_the_transfer_direction() {
 
     ui::text(app.panes[1].path_edit, "unopened folder");
     app.handle(Input::Focus(0));
-    assert!(caption(app.panes[1].summary).ends_with(&app.panes[1].root.display().to_string()));
+    assert!(caption(app.panes[1].header).ends_with(&app.panes[1].root.display().to_string()));
 
     ui::text(app.panes[1].query_edit, "match");
     app.handle(Input::Command(pid(1, FIND), 0));
     finish_scans(&mut app);
     app.handle(Input::Focus(0));
-    assert!(caption(app.panes[0].summary).contains("2 selected"));
+    assert!(caption(app.panes[0].summary).contains("2 marked"));
     assert!(caption(app.panes[1].summary).contains("1 match"));
     assert!(!caption(app.panes[1].summary).contains("Destination"));
     assert_eq!(unsafe { IsWindowEnabled(app.copy) }, 0);
@@ -226,7 +232,7 @@ fn keyboard_focus_follows_folder_navigation_and_stays_where_the_user_tabs() {
     press(&mut app, VK_TAB);
     assert_eq!(unsafe { GetFocus() }, left);
     assert_eq!(ui::focused_row(left), Some(1));
-    assert_eq!(ui::chosen(left), Some(1));
+    assert_eq!(ui::chosen(left), None);
     press(&mut app, VK_UP);
     assert_eq!(ui::focused_row(left), Some(0));
 
@@ -252,7 +258,8 @@ fn keyboard_focus_follows_folder_navigation_and_stays_where_the_user_tabs() {
     assert_eq!(app.panes[1].root, root);
     assert_eq!(app.panes[0].root, root);
     assert_eq!(unsafe { GetFocus() }, right);
-    assert_eq!(ui::chosen(right), Some(1));
+    assert_eq!(ui::focused_row(right), Some(1));
+    assert_eq!(ui::chosen(right), None);
 
     close_test_workspace(app);
     fs::remove_dir(grandchild).unwrap();

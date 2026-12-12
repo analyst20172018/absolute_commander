@@ -2,6 +2,7 @@
 mod local;
 mod store;
 
+pub(crate) use local::FolderCursor;
 pub use local::{BrowseAccess, browse_access, folder_name_on_disk, roots, validate_local};
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
@@ -36,6 +37,11 @@ const CACHE_PAGES: usize = 16;
 const STOPPED: &str = "The directory worker stopped.";
 type Interrupt = Arc<Mutex<Option<rusqlite::InterruptHandle>>>;
 
+/// One reply tied to the current immutable directory order. Dropping the
+/// receiver makes a previous request irrelevant after a new search or scan.
+pub(crate) type Reply<T> = mpsc::Receiver<Result<T, String>>;
+type Read = Box<dyn FnOnce(&Snapshot) + Send>;
+
 enum Request {
     Scan {
         root: PathBuf,
@@ -50,6 +56,7 @@ enum Request {
         mpsc::Sender<Result<Vec<PathBuf>, String>>,
     ),
     Indices(Vec<PathBuf>, mpsc::Sender<Vec<usize>>),
+    Read(Read),
 }
 
 enum Update {
@@ -277,6 +284,43 @@ impl Catalog {
         result.recv().map_err(|_| STOPPED)?
     }
 
+    fn read<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&Snapshot) -> rusqlite::Result<T> + Send + 'static,
+    ) -> Reply<T> {
+        let (reply, result) = mpsc::channel();
+        if !self.loading && self.error.is_none() {
+            let _ = self.requests.send((
+                self.generation.load(Ordering::Acquire),
+                Request::Read(Box::new(move |db| {
+                    let _ = reply.send(operation(db).map_err(|e| e.to_string()));
+                })),
+            ));
+        }
+        result
+    }
+
+    pub(crate) fn find_prefix(
+        &self,
+        prefix: &str,
+        start: usize,
+        backwards: bool,
+    ) -> Reply<Option<usize>> {
+        let prefix = prefix.to_lowercase();
+        self.read(move |db| db.find_prefix(&prefix, start, backwards))
+    }
+
+    pub(crate) fn matching_files(&self, mask: &str) -> Result<Vec<usize>, String> {
+        let mask = mask.to_lowercase();
+        self.read(move |db| db.matching_files(&mask))
+            .recv()
+            .map_err(|_| STOPPED)?
+    }
+
+    pub(crate) fn selected_totals(&self, ranges: Vec<(usize, usize)>) -> Reply<(u64, usize)> {
+        self.read(move |db| db.selected_totals(&ranges))
+    }
+
     pub fn index_of(&self, path: &Path) -> Option<usize> {
         self.indices_for_paths(vec![path.to_owned()])
             .into_iter()
@@ -333,7 +377,7 @@ fn run(
                 let result = (|| {
                     let mut db = Snapshot::new().map_err(|e| e.to_string())?;
                     *interrupt.lock().map_err(|_| STOPPED)? = Some(db.interrupt());
-                    let cursor = local::FolderCursor::new(&root)?;
+                    let cursor = FolderCursor::new(&root)?;
                     if canceled() {
                         return Err("Listing canceled.".into());
                     }
@@ -392,6 +436,11 @@ fn run(
                     .and_then(|db| db.indices_for_paths(&paths).ok())
                     .unwrap_or_default();
                 let _ = reply.send(result);
+            }
+            Request::Read(operation) => {
+                if let Some(db) = &snapshot {
+                    operation(db);
+                }
             }
         }
     }

@@ -2,7 +2,7 @@
 
 **Product vision · Proposal for discovery · Owner: Product Manager**
 
-The Rust desktop application now implements the handoff described below. An engineering walkthrough can verify file outcomes. The eight-participant study still supplies the evidence for switching cost and active time saved.
+Absolute Commander is a keyboard-first Windows file manager for people who work between two folders. It builds on the familiar Norton Commander and FAR Manager workflow. A user can mark a batch, inspect a different file and return to the batch without selecting it again. The Rust desktop application implements the handoff below. An engineering walkthrough can verify file outcomes. The proposed eight-participant study will measure switching cost and active time saved.
 
 ## 1. Problem definition
 
@@ -16,7 +16,7 @@ The Rust desktop application now implements the handoff described below. An engi
 
 ## 2. Vision one-pager
 
-**Absolute Commander should let you put a batch of files in the right folder and know when you can hand it over.** In the first release, you can browse and search local drives, attached storage, and Google Drive folders mounted by Drive for desktop. You can open files, create folders, and select, rename, copy, move, or delete items. Windows and the mounted drive enforce your existing permissions. Drive for desktop manages its own connection and synchronization.
+**Absolute Commander should let you put a batch of files in the right folder and know when you can hand it over.** You can browse and search local drives, attached storage, and Google Drive folders mounted by Drive for desktop. You can open files, create folders, and select, rename, copy, move, or delete items. Windows and the mounted drive enforce your existing permissions. Drive for desktop manages its own connection and synchronization.
 
 ### A handoff in Absolute Commander
 
@@ -28,13 +28,17 @@ The workspace opens with two folder panes side by side. Use Up and Down to find 
 
 Both panes include hidden folders such as `AppData` in your Windows profile. From any folder you can jump straight to the root of its drive. If two deliveries share a project folder, you can open that folder in both panes with one shortcut, then browse to each delivery separately. You can also swap the two folders to put a delivery on your preferred side and keep your place in each list.
 
-If you need to check a handoff note, press **F3** to read it. Press **Esc** to continue from the same file with your selection intact.
+Press **Ctrl+Shift+F** to jump to a name in the current list. Use **Ctrl+F** to search the project tree. Esc returns you to the original list with your marks and cursor intact. If the drawing revisions differ only in their final characters, you can compare their suffixes and extensions in the list and read the cursor name below it.
 
-If you want the hash of a drawing before sending it, focus the drawing and press Alt+P. Type `Get-FileHash -LiteralPath` followed by a space, then press Ctrl+Enter to insert its name. Press Enter to see the hash in a Windows PowerShell window opened in that pane’s folder.
+Press **Ctrl+Q** to check a handoff note, image or PDF alongside the source files. Moving the cursor updates the preview while the receiving path stays visible. Esc brings back the other list. Use **F3** for a separate text viewer.
 
-Select twelve drawings. Check that the source list shows twelve selected items and the pane marked **Destination** shows **D:\Atlas\Delivery** in its path field, then choose **Copy** or press **F5** in the file list. If another project also has a folder named `Delivery`, the drive and parent folder distinguish them. Once started, the copy keeps that destination even if you browse elsewhere. For a move, press **F6**. The familiar clipboard shortcuts also work. Paste goes to the folder where you invoke it.
+If you want the hash of a drawing before sending it, focus the drawing and start typing `Get-FileHash -LiteralPath`. The command line picks up your first character. Add a space, then press Ctrl+Enter to insert the drawing’s name. Press Enter to see the hash in a Windows PowerShell window opened in that pane’s folder. To repeat the check later, type the first few letters and choose the saved command.
 
-For a longer transfer, progress appears while the drawings copy. A quick transfer simply refreshes the folder. Eleven arrive and the twelfth has the same name as the signed copy. Compare both paths, sizes, and modification dates, then choose **Keep both**, **Skip**, or **Replace**. Choose **Keep both** and the progress closes when the copy finishes. You can see the newly named drawing beside the signed original in the delivery folder. If the drive disconnects, you can see which files still need attention, reconnect the drive, and retry those files.
+Mark twelve drawings with Insert. The cursor can now rest on a spreadsheet while the drawings remain checked. Check the marked count and the **Destination** header for **D:\Atlas\Delivery**, then choose **Copy** on the key strip or press **F5**. With no marks, a file command applies to the current file or folder in Commander selection mode. The parent row `..` is always excluded. Once started, a copy keeps its destination even if you browse elsewhere. For a move, press **F6**. Paste goes to the folder where you invoke it.
+
+For a longer transfer, progress appears while the drawings copy. Eleven arrive and the twelfth has the same name as the signed copy. The progress window shows both paths, sizes and dates. Choose **Keep both** to preserve the signed original, **Skip** to leave that drawing out or **Decide later** to keep working. Replacement always requires a choice. Even a quick transfer leaves a result that you can inspect or dismiss. **Reveal** takes you to the actual new filename and **Details** lists the batch outcomes. If the drive disconnects, you can see which files still need attention, reconnect the drive and retry those files.
+
+For next week’s delivery, pin both folders together with **Ctrl+D**. The workspace can restore each folder and cursor on launch. **Options** lets you disable restoration, switch to Windows selection, choose a light or dark workspace, and tune the type, spacing and columns. The divider and function strip adapt to the available space.
 
 ### What must hold across the interface
 

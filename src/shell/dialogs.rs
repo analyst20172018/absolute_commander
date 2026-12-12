@@ -1,5 +1,5 @@
 use super::*;
-use crate::transfer::{Action, Choice};
+use crate::transfer::{Action, Choice, Conflict, FileInfo};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::*;
@@ -71,13 +71,21 @@ unsafe extern "system" fn decision_proc(
 
 fn task(owner: isize, title: &str, body: &str, options: &[(i32, &str)], default: i32) -> i32 {
     let rows = options.len().div_ceil(2) as u16;
+    let extra = if body.lines().count() > 7 { 48 } else { 0 };
     let mut template = header(
         "Absolute Commander",
         options.len() as u16 + 2,
         312,
-        122 + rows * 24,
+        122 + rows * 24 + extra,
     );
-    control(&mut template, 0, [10, 8, 292, 15], 200, "STATIC", title);
+    control(
+        &mut template,
+        windows::Win32::System::SystemServices::SS_NOPREFIX.0,
+        [10, 8, 292, 15],
+        200,
+        "STATIC",
+        title,
+    );
     // Native multiline edit wraps long paths, permits copying them, and keeps
     // every line reachable with keyboard scrolling and Windows UI Automation.
     control(
@@ -88,14 +96,14 @@ fn task(owner: isize, title: &str, body: &str, options: &[(i32, &str)], default:
             | ES_MULTILINE as u32
             | ES_READONLY as u32
             | ES_AUTOVSCROLL as u32,
-        [10, 25, 292, 85],
+        [10, 25, 292, 85 + extra],
         BODY_ID as u16,
         "EDIT",
         "",
     );
     for (index, (id, label)) in options.iter().enumerate() {
         let x = 10 + (index as u16 % 2) * 148;
-        let y = 116 + (index as u16 / 2) * 24;
+        let y = 116 + extra + (index as u16 / 2) * 24;
         let style = WS_TABSTOP.0
             | if *id == default {
                 BS_DEFPUSHBUTTON as u32
@@ -130,19 +138,94 @@ pub fn transfer_details(owner: isize, details: &str) {
 pub(crate) fn operation_details(owner: isize, title: &str, details: &str) {
     task(owner, title, details, &[(IDOK.0, "Close")], IDOK.0);
 }
-pub fn compare(owner: isize, description: &str, can_replace: bool) -> ConflictChoice {
-    let mut options = vec![(101, "Keep both"), (102, "Skip")];
+pub(crate) fn outcome_pages(owner: isize, count: usize, page: impl Fn(usize) -> String) {
+    if count == 1 {
+        return transfer_details(owner, &page(0));
+    }
+    let mut index = 0;
+    while index < count {
+        let mut options = vec![(IDOK.0, "Close")];
+        if index + 1 < count {
+            options.push((101, "Next page"));
+        }
+        if index > 0 {
+            options.push((102, "Previous page"));
+        }
+        let title = format!("Transfer details · Page {} of {count}", index + 1);
+        match task(owner, &title, &page(index), &options, IDOK.0) {
+            101 => index += 1,
+            102 if index > 0 => index -= 1,
+            _ => break,
+        }
+    }
+}
+
+pub(crate) fn comparison(conflict: &Conflict) -> (String, String) {
+    fn file_info(file: &FileInfo) -> String {
+        let size = if file.is_dir {
+            "Folder".to_owned()
+        } else {
+            crate::winui::byte_size(file.size)
+        };
+        let date = crate::winui::date(file.modified);
+        if date.is_empty() {
+            size
+        } else {
+            format!("{size}  ·  {date}")
+        }
+    }
+    let name = conflict.existing.path.file_name().unwrap_or_default();
+    let title = format!("{} already exists", name.to_string_lossy());
+    let suggestion = conflict
+        .suggested
+        .as_deref()
+        .and_then(Path::file_name)
+        .map(|n| {
+            format!(
+                "Keep both will try {}. The final name may change.",
+                n.to_string_lossy()
+            )
+        })
+        .unwrap_or_else(|| "Keep both will use the next available numbered name.".to_owned());
+    let a = &conflict.incoming;
+    let b = &conflict.existing;
+    let mut differences = Vec::new();
+    if !a.is_dir && !b.is_dir {
+        if let (Some(first), Some(second)) = (a.modified, b.modified)
+            && crate::winui::date(a.modified) != crate::winui::date(b.modified)
+        {
+            differences.push(if first > second { "newer" } else { "older" });
+        }
+        differences.push(match a.size.cmp(&b.size) {
+            std::cmp::Ordering::Less => "smaller",
+            std::cmp::Ordering::Greater => "larger",
+            std::cmp::Ordering::Equal => "same size",
+        });
+    }
+    let note = if differences.is_empty() {
+        String::new()
+    } else {
+        format!("  ·  {}", differences.join(", "))
+    };
+    let description = format!(
+        "Incoming   ·  {}{note}\n{}\n\nExisting     ·  {}\n{}\n\n{}",
+        file_info(&conflict.incoming),
+        conflict.incoming.path.display(),
+        file_info(&conflict.existing),
+        conflict.existing.path.display(),
+        suggestion
+    );
+    (title, description)
+}
+
+pub fn compare(owner: isize, conflict: &Conflict) -> ConflictChoice {
+    let (title, description) = comparison(conflict);
+    let can_replace = conflict.choices.contains(&Choice::Replace);
+    let mut options = vec![(101, "Keep both"), (102, "Skip"), (104, "Decide later")];
     if can_replace {
         options.push((103, "Replace existing file"));
     }
-    options.push((104, "Decide later"));
-    match task(
-        owner,
-        "A name is already in use",
-        description,
-        &options,
-        101,
-    ) {
+    match task(owner, &title, &description, &options, 101) {
         101 => ConflictChoice::KeepBoth,
         102 => ConflictChoice::Skip,
         103 if can_replace => ConflictChoice::Replace,

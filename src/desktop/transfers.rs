@@ -9,6 +9,9 @@ pub(super) struct Transfer {
     started: Instant,
     summary: Option<Summary>,
     issues: BTreeMap<u64, ItemRecord>,
+    settled: outcomes::Entries,
+    receiver: usize,
+    deferred: Option<(u64, u64)>,
     clipboard: Option<shell::ClipboardFiles>,
     stopping: bool,
     awaiting_update: bool,
@@ -47,6 +50,16 @@ impl Transfer {
                         || (s.inspection > 0 && i.state == State::NeedsInspection)
                 })
             });
+            if !self.busy()
+                && !self.stopping
+                && s.issue_count() == 1
+                && let Some(i) = item
+                && self.deferred != Some((i.id, i.revision))
+                && let Some(Decision::NameConflict(conflict)) = &i.decision
+            {
+                self.window.compare(s, conflict);
+                return;
+            }
             self.window
                 .update(s, self.stopping, item, self.issues.len() == s.issue_count());
         }
@@ -83,11 +96,42 @@ impl App {
                 started: Instant::now(),
                 summary: None,
                 issues: BTreeMap::new(),
+                settled: outcomes::Entries::default(),
+                receiver: if clipboard.is_some() {
+                    self.active
+                } else {
+                    1 - self.active
+                },
+                deferred: None,
                 clipboard,
                 stopping: false,
                 awaiting_update: true,
             },
         );
+    }
+
+    pub(super) fn cycle_progress(&self, root: HWND, backwards: bool) {
+        let delete_window = self.deletion.as_ref().map(|job| job.window.hwnd);
+        let mut windows = vec![self.hwnd];
+        windows.extend(
+            self.transfers
+                .values()
+                .map(|t| t.window.hwnd)
+                .chain(delete_window)
+                .filter(|&hwnd| unsafe { IsWindowVisible(hwnd) } != 0),
+        );
+        if windows.len() > 1 {
+            let index = windows.iter().position(|&w| w == root).unwrap_or(0);
+            let step = if backwards { windows.len() - 1 } else { 1 };
+            let next = windows[(index + step) % windows.len()];
+            if let Some(job) = self.deletion.as_ref().filter(|job| job.window.hwnd == next) {
+                job.activate();
+            } else if let Some(t) = self.transfers.values().find(|t| t.window.hwnd == next) {
+                t.window.activate();
+            } else {
+                unsafe { SetActiveWindow(next) };
+            }
+        }
     }
 
     pub(super) fn route_message(&mut self, message: &MSG) -> bool {
@@ -106,33 +150,36 @@ impl App {
             if key_repeated(message) {
                 return true;
             }
-            let mut windows = vec![self.hwnd];
-            windows.extend(
-                self.transfers
-                    .values()
-                    .map(|t| t.window.hwnd)
-                    .chain(delete_window)
-                    .filter(|&hwnd| unsafe { IsWindowVisible(hwnd) } != 0),
-            );
-            if windows.len() > 1 {
-                let index = windows.iter().position(|&w| w == root).unwrap_or(0);
-                let backwards = key_down(VK_SHIFT);
-                let step = if backwards { windows.len() - 1 } else { 1 };
-                let next = windows[(index + step) % windows.len()];
-                if let Some(job) = self.deletion.as_ref().filter(|job| job.window.hwnd == next) {
-                    job.activate();
-                } else {
-                    unsafe { SetActiveWindow(next) };
-                }
-            }
+            self.cycle_progress(root, key_down(VK_SHIFT));
             return true;
         }
         if is_progress {
+            if message.message == WM_KEYDOWN {
+                let key = message.wParam as u16;
+                if matches!(key, VK_RETURN | VK_ESCAPE) && key_repeated(message) {
+                    return true;
+                }
+                if key == VK_ESCAPE
+                    && self
+                        .transfers
+                        .values()
+                        .any(|t| t.window.hwnd == root && t.window.comparing())
+                {
+                    self.progress_command(root, progress::Command::Later);
+                    return true;
+                }
+            }
             return unsafe { IsDialogMessageW(root, message) } != 0;
         }
-        root == self.hwnd
-            && matches!(message.message, WM_KEYDOWN | WM_SYSKEYDOWN)
-            && self.key(message)
+        if root != self.hwnd {
+            return false;
+        }
+        match message.message {
+            WM_KEYDOWN | WM_SYSKEYDOWN => self.key(message),
+            WM_CHAR => self.type_in_command_line(message),
+            WM_SYSCHAR => self.fast_find_char(message),
+            _ => false,
+        }
     }
 
     pub(super) fn poll_transfers(&mut self) {
@@ -158,8 +205,13 @@ impl App {
                     ) {
                         changed.insert(i.job);
                         t.issues.insert(i.id, i);
-                    } else if t.issues.remove(&i.id).is_some() {
-                        changed.insert(i.job);
+                    } else {
+                        if t.issues.remove(&i.id).is_some() {
+                            changed.insert(i.job);
+                        }
+                        if matches!(i.state, State::Copied | State::Moved | State::Skipped) {
+                            t.settled.record(i);
+                        }
                     }
                 }
                 Event::Summary(s) => {
@@ -220,13 +272,11 @@ impl App {
             if !t.can_stop()
                 && (attention == 0 || (t.stopping && s.original_remains + s.inspection == 0))
             {
-                let result = if t.stopping {
-                    "Transfer stopped".to_owned()
-                } else {
-                    summary_label(s)
-                };
-                announcements.push(format!("{} · {result}", s.destination.display()));
-                if let Err(e) = self.dismiss_transfer(job) {
+                let result = self.dismiss_transfer(job);
+                if let Some(label) = self.outcome_label() {
+                    announcements.push(label);
+                }
+                if let Err(e) = result {
                     announcements.push(format!("Clipboard completion: {e}"));
                 }
             } else if attention > 0 || now.duration_since(t.started) >= PROGRESS_DELAY {
@@ -246,8 +296,17 @@ impl App {
     }
 
     fn dismiss_transfer(&mut self, job: u64) -> std::io::Result<()> {
-        if let Some(t) = self.transfers.remove(&job) {
+        if let Some(mut t) = self.transfers.remove(&job) {
             self.engine.forget(job);
+            if let Some(summary) = &t.summary {
+                for issue in t.issues.into_values() {
+                    t.settled.record(issue);
+                }
+                self.outcomes
+                    .finish(summary, t.settled, t.receiver, t.stopping);
+                self.update_labels();
+                self.layout();
+            }
             if let Some(c) = t.clipboard {
                 return c.finish(
                     t.summary
@@ -307,13 +366,29 @@ impl App {
                     shell::transfer_details(hwnd as isize, &details);
                 }
             }
-            Command::Retry | Command::Review if self.deletion.is_some() => {
+            Command::Later if t.window.comparing() && !t.awaiting_update => {
+                t.deferred = t.review_item().map(|item| (item.id, item.revision));
+                t.update_window();
+            }
+            Command::Retry | Command::Review | Command::Resolve(_) if self.deletion.is_some() => {
                 ui::msg(
                     hwnd,
                     "Transfer",
                     "Finish the current deletion first.",
                     MB_ICONINFORMATION,
                 );
+            }
+            Command::Resolve(choice)
+                if t.window.comparing() && !t.stopping && !t.awaiting_update =>
+            {
+                let Some(i) = t.review_item() else { return };
+                if let Some(Decision::NameConflict(conflict)) = &i.decision
+                    && conflict.choices.contains(&choice)
+                {
+                    self.engine.resolve_at(job, i.id, i.revision, choice);
+                    t.awaiting_update = true;
+                    t.window.resolving();
+                }
             }
             Command::Retry
                 if !t.stopping
@@ -326,20 +401,7 @@ impl App {
             Command::Review if !t.stopping && !t.awaiting_update => {
                 let Some(i) = t.review_item() else { return };
                 if let Some(Decision::NameConflict(conflict)) = &i.decision {
-                    let desc = format!(
-                        "Incoming\n{}\n{}  ·  {}\n\nExisting\n{}\n{}  ·  {}",
-                        conflict.incoming.path.display(),
-                        ui::byte_size(conflict.incoming.size),
-                        ui::date(conflict.incoming.modified),
-                        conflict.existing.path.display(),
-                        ui::byte_size(conflict.existing.size),
-                        ui::date(conflict.existing.modified)
-                    );
-                    let choice = match shell::compare(
-                        hwnd as isize,
-                        &desc,
-                        conflict.choices.contains(&Choice::Replace),
-                    ) {
+                    let choice = match shell::compare(hwnd as isize, conflict) {
                         shell::ConflictChoice::KeepBoth => Choice::KeepBoth,
                         shell::ConflictChoice::Skip => Choice::Skip,
                         shell::ConflictChoice::Replace => Choice::Replace,

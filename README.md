@@ -2,7 +2,7 @@
 
 A native Windows file manager written in Rust. Two folder panes stay side by side so you can browse either location and copy or move files between them.
 
-![Absolute Commander with two sample files selected in the left pane and the delivery folder open in the right pane](docs/absolute-commander.jpg)
+The colored header identifies the active pane. The cursor follows the arrow keys while checks stay on the items you mark. The opposite header shows the transfer direction and destination. Use the clickable F1–F10 strip or work entirely from the keyboard.
 
 ## Build and run on Windows
 
@@ -13,7 +13,7 @@ cargo build --release --locked
 .\target\release\absolute-commander.exe
 ```
 
-Both panes start in your Windows profile folder, with the left pane active. To start both panes in another folder, pass one folder path. To choose a different folder for each pane, pass two existing paths, left first. For example, this opens your profile on the left and the repository on the right.
+On the first launch both panes open in your Windows profile, with the left pane active. Later launches restore your folders, cursor positions, active side and sorting. Explicit startup paths take priority. Pass one folder to open it on both sides or two folders, left first. This opens your profile on the left and the repository on the right.
 
 ```powershell
 .\target\release\absolute-commander.exe "$env:USERPROFILE" "$PWD"
@@ -25,20 +25,32 @@ The x64 release uses the Microsoft Visual C++ v14 runtime. If Windows reports a 
 
 Hidden folders appear by default in both panes and in **Open folder…** (Ctrl+O). To browse your application data, open **AppData** in your profile folder.
 
-Press **Alt+P** to reach the PowerShell command line below the panes. For example, type `Get-FileHash -LiteralPath ` (including the space), press **Ctrl+Enter** to insert the focused filename, then press **Enter** or choose **Run**. A new Windows PowerShell window runs the command in the active pane’s folder and stays open for further commands.
+Press **Ctrl+Shift+F** to jump to a name in this list. Type the start of the name, use the arrows to cycle through matches, then press Enter to keep your place or Esc to go back. Use **Ctrl+F** to search this folder and its subfolders. Esc returns from the results to the original folder, cursor and marks.
+
+Use **Ctrl+Q** for Quick view in the opposite pane. Move the cursor to read the next file or inspect another image. The destination path stays in view. Ctrl+Page Up and Ctrl+Page Down scroll text or change PDF pages. Esc closes Quick view. Text, basic Markdown, supported images and PDF pages use bounded previews. Large or unsupported files show a notice.
+
+Start typing in either file list to enter a PowerShell command, or press **Alt+P** to focus the command line. For example, type `Get-FileHash -LiteralPath ` (including the space), press **Ctrl+Enter** to insert the focused filename, then press **Enter** or choose **Run**. A new Windows PowerShell window runs the command in the active pane’s folder and stays open for further commands.
+
+Type the start of a previous command to see matches from your last 100 distinct commands, including earlier sessions. Use **Down** or **Up** and **Enter**, or click a match, to put it in the field. You can edit it before running it.
 
 Open a mounted Google Drive for desktop folder in either pane to rename files, copy them, or move them between folders or drives. Google Drive applies your account’s permissions. Ordinary FAT32 disks still show **Browse only**.
 
-If a file with the same name already exists on Google Drive, choose **Review conflict…** and then **Replace existing file** to update that Drive file in place. Choose **Keep both** to give the incoming copy a separate name.
+If a file with the same name already exists on Google Drive, review the comparison and choose **Replace existing file** to update that Drive file in place. Choose **Keep both** to give the incoming copy a separate name.
 
 If a downloaded file has a Windows download mark that Google Drive cannot store, choose **Review mark…** in the transfer window. **Move without mark** verifies the file contents and removes the marked original. **Copy without mark** keeps the marked original on the source drive. Windows may no longer show download warnings for the transferred file. Choose **Skip** to leave that file in place.
 
 ### Copy, move, or delete a selection
 
-1. Focus the right file list and press Ctrl+O to choose a destination. You can also enter a folder in its path field and press Enter. To go up one folder, double-click the `..` entry at the top of the list or select it and press Enter.
-2. Select files in the left list. Check the count below it and the folder path in the pane marked **Destination**, then press **F5** to copy or **F6** to move. The **Copy** and **Move** buttons do the same thing. Selecting files in the right pane reverses the direction.
-3. For a longer transfer, a small progress window shows the destination and how much has transferred. You can keep browsing. The window closes automatically when the work finishes. A quick transfer simply refreshes the affected folder. For a name collision, choose **Review conflict…**. If an item fails, choose **Details…** for its paths and the reason, then **Retry unfinished** when available.
+1. Focus the right file list and press Ctrl+O to choose a destination. You can also click the path or press Ctrl+L to edit it. Enter opens the folder and Esc cancels the edit. Open `..` or press Backspace to go up a level.
+2. Press Tab to return to the left list. Use Insert to mark files or click in the check column. Check the marked count and the **Destination** path, then press **F5** to copy or **F6** to move. With no marks, Commander selection acts on the file or folder under the cursor. The parent row `..` never counts. Tab reverses the direction.
+3. Keep browsing during a transfer. For a name collision, compare the two files in the progress window. **Keep both** suggests a name. The final result shows what actually arrived. Choose **Reveal** to jump to the new file or **Details** to inspect the batch. **Decide later** leaves a conflict pending. Use **Ctrl+F6** to reach it again. For failures, inspect the paths and reason, then use **Retry unfinished** when available.
 4. Press **F8** or **Delete** to remove selected items. For a large folder, **Delete progress** shows which path is being checked, then how many items have been processed. Keep browsing either pane, or choose **Stop** to leave the remaining items in place. Windows uses the Recycle Bin where available and asks before permanent deletion.
+
+## Personalize the workspace
+
+Open **Options** to switch between light and dark, choose teal or blue, change row spacing, adjust the filename font, or show and hide columns in the active pane. Turn off **Commander selection** for conventional Windows list selection. Drag the divider to resize both panes. **Ctrl+D** opens pinned and frequently used folder pairs.
+
+On normal exit, the app saves settings and workspace locations in `%LOCALAPPDATA%\Absolute Commander\workspace.sqlite3`. Turn off **Restore workspace on launch** to clear saved locations and unpinned pairs on exit. Pinned pairs, display preferences and the separate command history remain. Marks, command drafts and transfer results stay in the current session.
 
 ## Keyboard shortcuts
 
@@ -46,7 +58,11 @@ Press **F1** in the workspace for shortcut help. Use the file commands with focu
 
 | Shortcut | Action |
 |---|---|
-| F2 or Shift+F6 | Rename one selected item |
+| Insert / Space | Toggle a mark and advance / toggle in place |
+| Shift+Up / Shift+Down | Mark a range while moving |
+| Numpad + / − / * | Mark files by mask, unmark by mask or invert marks. The Edit menu also offers these actions. |
+| Esc | Cancel the current edit, search or preview. In an ordinary list, clear marks. |
+| F2 or Shift+F6 | Rename one marked item or the current item when nothing is marked |
 | F3 | Open the focused text file in a resizable, read-only viewer. Press Esc to return to the file list. |
 | F4 | Edit the file with its registered Windows editor |
 | F5 | Copy selected items to the opposite folder |
@@ -60,13 +76,17 @@ Press **F1** in the workspace for shortcut help. Use the file commands with focu
 | Enter | Open the focused item. After a folder opens, continue with Up or Down. Enter on `..` returns to the parent and highlights the folder you left. |
 | Tab | Switch from either file list to the opposite pane |
 | Ctrl+U | Swap the left and right folder views. Focus stays on the same side. |
+| Ctrl+D / Ctrl+B | Open folder pairs / toggle the function strip |
+| Ctrl+Left / Ctrl+Right / Ctrl+Num 5 | Move the divider left or right / restore equal widths |
+| Ctrl+Q | Toggle Quick view of the current file |
 | Shift+Tab | From a file list, reach Move, then Copy, when transfers are available |
 | Ctrl+O | Choose a folder for the active pane |
 | Alt+F1 / Alt+F2 | Choose a drive for the left / right pane. Enter opens the selected drive’s root. Esc cancels. |
 | `Ctrl+\` or Alt+Home | Open the root of the active pane’s drive |
 | `Ctrl+Shift+\` | Open the active pane’s folder in the opposite pane. Focus and selection stay in the active pane. Press Tab to work in the other pane. |
 | Ctrl+L / Ctrl+F | Edit the folder path / search names under this folder |
-| Alt+P | Focus the PowerShell command line. Esc returns to the active list and keeps your draft. |
+| Ctrl+Shift+F or Alt+typing | Fast find in the current list. Menu shortcuts and Alt+P take precedence. |
+| Alt+P | Focus the PowerShell command line. Esc dismisses history matches, then returns to the active list while keeping your draft. |
 | Ctrl+Enter or Ctrl+J | From a list or the command line, insert the focused name at the caret. A nested search result includes its path relative to the search folder. |
 | `Ctrl+Shift+[` / `Ctrl+Shift+]` | Insert the active / opposite folder path as a PowerShell argument |
 | `Ctrl+[` / `Ctrl+]` | Insert the left / right folder path |

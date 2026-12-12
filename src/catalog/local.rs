@@ -175,7 +175,7 @@ pub fn folder_name_on_disk(path: &Path) -> Option<OsString> {
 
 /// Reuse verified directory handles shared by successive search paths. Directory handles
 /// deny renames while pinned, and deny writers when a directory could become a junction.
-pub(super) struct FolderCursor {
+pub(crate) struct FolderCursor {
     pub(super) root: PathBuf,
     pub(super) access: BrowseAccess,
     current: PathBuf,
@@ -184,7 +184,7 @@ pub(super) struct FolderCursor {
 }
 
 impl FolderCursor {
-    pub(super) fn new(root: &Path) -> Result<Self, String> {
+    pub(crate) fn new(root: &Path) -> Result<Self, String> {
         let (access, handles) = open_chain(root, false)?;
         Ok(Self {
             access,

@@ -56,6 +56,34 @@ fn get_row(catalog: &mut Catalog, index: usize) -> Entry {
 }
 
 #[test]
+fn prefix_wraps_in_sort_order_and_masks_use_literal_brackets() {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.0.join("folder.pdf")).unwrap();
+    for file in ["A[1].pdf", "A[2].PDF", "Beta.txt"] {
+        fs::write(fixture.0.join(file), b"abc").unwrap();
+    }
+    let mut db = Catalog::new().unwrap();
+    db.start(fixture.0.clone(), None, SortKey::Name, false);
+    wait(&mut db);
+    let find = |prefix, start, back| db.find_prefix(prefix, start, back).recv().unwrap().unwrap();
+    assert_eq!(find("a[", 0, false), Some(1));
+    assert_eq!(find("A[", 2, false), Some(2));
+    assert_eq!(find("a[", 3, false), Some(1));
+    assert_eq!(find("a[", 0, true), Some(2));
+    assert_eq!(find("?", 0, true), None);
+    assert_eq!(db.matching_files("*.PDF").unwrap(), [1, 2]);
+    assert_eq!(db.matching_files("a[?].pdf").unwrap(), [1, 2]);
+    assert_eq!(db.matching_files("A[1]*").unwrap(), [1]);
+    assert_eq!(
+        db.selected_totals(vec![(0, 1), (3, 3)])
+            .recv()
+            .unwrap()
+            .unwrap(),
+        (6, 1)
+    );
+}
+
+#[test]
 fn hidden_folders_are_listed_browsable_and_searched() {
     use crate::winui::wide;
     use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, SetFileAttributesW};

@@ -1,5 +1,119 @@
 use super::*;
 
+fn type_text(app: &mut App, text: &str) {
+    assert_ne!(unsafe { SetKeyboardState([0; 256].as_ptr()) }, 0);
+    for unit in text.encode_utf16() {
+        let message = MSG {
+            hwnd: unsafe { GetFocus() },
+            message: WM_CHAR,
+            wParam: usize::from(unit),
+            lParam: 1,
+            ..Default::default()
+        };
+        if !app.route_message(&message) {
+            unsafe { DispatchMessageW(&message) };
+        }
+    }
+}
+
+#[test]
+fn typing_from_either_list_enters_the_command_at_the_caret() {
+    let mut app = test_workspace();
+    for (p, typed) in [(0, "Get-Date"), (1, "$árvíz")] {
+        ui::text(app.command_edit, "echo OLD!");
+        ui::send(app.command_edit, EM_SETSEL, 5, 8);
+        ui::focus(app.panes[p].list);
+        type_text(&mut app, typed);
+        assert_eq!(unsafe { GetFocus() }, app.command_edit);
+        assert_eq!(app.active, p);
+        assert_eq!(
+            ui::value(app.command_edit),
+            OsString::from(format!("echo {typed}!"))
+        );
+    }
+
+    let draft = ui::value(app.command_edit);
+    for edit in [app.panes[0].path_edit, app.panes[1].query_edit] {
+        ui::focus(edit);
+        ui::text(edit, "");
+        type_text(&mut app, "drawing");
+        assert_eq!(unsafe { GetFocus() }, edit);
+        assert_eq!(ui::value(edit), OsStr::new("drawing"));
+        assert_eq!(ui::value(app.command_edit), draft);
+    }
+    close_test_workspace(app);
+}
+
+#[test]
+fn matching_command_history_can_be_chosen_edited_or_dismissed() {
+    let mut app = test_workspace();
+    ui::place(app.hwnd, 0, 0, 1120, 600);
+    app.handle(Input::Size);
+    for command in ["Get-Date -Format d", "Get-Location", "Get-Date -Format o"] {
+        app.command_history.record(OsStr::new(command)).unwrap();
+    }
+    let list = app.history_list;
+    let shown = || unsafe { GetWindowLongW(list, GWL_STYLE) as u32 & WS_VISIBLE != 0 };
+    let change = |app: &mut App, text: &str| {
+        ui::text(app.command_edit, text);
+        // The hidden STATIC test parent does not forward EN_CHANGE.
+        app.handle(Input::Command(COMMAND_EDIT, EN_CHANGE as u16));
+    };
+    ui::focus(app.command_edit);
+    change(&mut app, "get-d");
+    assert!(shown());
+    assert_eq!(ui::send(list, LB_GETCOUNT, 0, 0), 2);
+    assert_eq!(ui::send(list, LB_GETCURSEL, 0, 0), -1);
+    assert!(press(&mut app, VK_DOWN));
+    assert_eq!(ui::send(list, LB_GETCURSEL, 0, 0), 0);
+    assert_eq!(unsafe { GetFocus() }, app.command_edit);
+    assert_eq!(ui::value(app.command_edit), OsStr::new("get-d"));
+    assert!(press(&mut app, VK_RETURN));
+    app.handle(Input::Command(COMMAND_EDIT, EN_CHANGE as u16));
+    assert_eq!(
+        ui::value(app.command_edit),
+        OsStr::new("Get-Date -Format o")
+    );
+    assert!(!shown());
+    assert_eq!(unsafe { GetFocus() }, app.command_edit);
+    type_text(&mut app, " | Out-Host");
+    assert_eq!(
+        ui::value(app.command_edit),
+        OsStr::new("Get-Date -Format o | Out-Host")
+    );
+
+    change(&mut app, "Get-Date");
+    assert!(press(&mut app, VK_DOWN));
+    assert!(press(&mut app, VK_DOWN));
+    assert_eq!(ui::send(list, LB_GETCURSEL, 0, 0), 1);
+    assert!(press(&mut app, VK_ESCAPE));
+    assert!(!shown());
+    assert_eq!(unsafe { GetFocus() }, app.command_edit);
+    assert_eq!(ui::value(app.command_edit), OsStr::new("Get-Date"));
+    assert!(press(&mut app, VK_ESCAPE));
+    assert_eq!(unsafe { GetFocus() }, app.panes[app.active].list);
+
+    ui::focus(app.command_edit);
+    for unmatched in ["Get-Unknown", ""] {
+        change(&mut app, "Get-");
+        assert!(shown());
+        change(&mut app, unmatched);
+        assert!(!shown());
+    }
+    change(&mut app, "get-d");
+    ui::focus(list);
+    app.handle(Input::Command(COMMAND_EDIT, EN_KILLFOCUS as u16));
+    ui::send(list, LB_SETCURSEL, 1, 0);
+    app.handle(Input::Command(COMMAND_HISTORY_LIST, LBN_SELCHANGE as u16));
+    assert_eq!(
+        ui::value(app.command_edit),
+        OsStr::new("Get-Date -Format d")
+    );
+    assert_eq!(unsafe { GetFocus() }, app.command_edit);
+    assert!(!shown());
+    close_test_workspace(app);
+}
+
 #[test]
 fn insert_the_focused_search_match_into_an_existing_command() {
     let root = temp_root("command-name");

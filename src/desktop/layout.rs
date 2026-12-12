@@ -1,10 +1,11 @@
 use super::*;
 
-// Shared column edges keep each footer aligned with the file list it describes.
-fn pane_columns(width: i32) -> [(i32, i32); 2] {
-    let (margin, gutter) = if width < 620 { (8, 8) } else { (16, 12) };
-    let middle = margin + (width - 2 * margin - gutter) / 2;
-    [(margin, middle), (middle + gutter, width - margin)]
+// Derive both header and footer bounds from one divider position.
+fn pane_columns(width: i32, split: i32) -> [(i32, i32); 2] {
+    let usable = (width - 5).max(0);
+    let floor = (usable / 2).min(186);
+    let left = (usable * split / 100).clamp(floor, usable - floor);
+    [(0, left), (left + 5, width)]
 }
 
 impl App {
@@ -12,136 +13,126 @@ impl App {
         self.arrange_workspace(true);
     }
 
-    fn arrange_workspace(&mut self, full_layout: bool) {
+    pub(super) fn arrange_workspace(&mut self, full_layout: bool) {
         let (width, height) = ui::client(self.hwnd);
         if width < 12 || height < 12 {
             return;
         }
         let (w, h) = (
-            (width as f32 / self.scale) as i32,
-            (height as f32 / self.scale) as i32,
+            (width as f32 / self.scale).round() as i32,
+            (height as f32 / self.scale).round() as i32,
         );
-        let list_bottom = self.place_footer(w, h);
-        if !full_layout && self.list_bottom == list_bottom {
+        let columns = pane_columns(w, self.split);
+        let bottom = self.place_footer(w, h, columns);
+        if !full_layout && bottom == self.list_bottom {
             return;
         }
-        self.list_bottom = list_bottom;
-        let columns = pane_columns(w);
-        let margin = columns[0].0;
-        let gap = 8;
-        let row = 32;
-        let right = w - margin;
-        let scale = self.scale;
-        let px = |n: i32| (n as f32 * scale).round() as i32;
-        let place = |handle, x, y, ww, hh| ui::place(handle, px(x), px(y), px(ww), px(hh));
-        let compact = w < 620;
-        let themed = theme::themed();
-        let row = if themed { 36 } else { row };
-        // Themed commands fit their name and shortcut; standard buttons keep fixed widths.
-        let fit = |button: HWND, width: i32| {
-            theme::button_width(button).map_or(width, |w| (w as f32 / scale).ceil() as i32)
+        self.list_bottom = bottom;
+        let mut preview = None;
+        let px = |n| self.px(n);
+        let place = |win, x, y, ww, hh| {
+            ui::place(win, px(x), px(y), px(x + ww) - px(x), px(y + hh) - px(y))
         };
-        let mut x = margin;
-        for (button, width) in [(self.back, 64), (self.refresh_btn, 82), (self.new_btn, 122)] {
-            let width = fit(button, width);
-            place(button, x, 8, width, row);
-            x += width + gap;
-        }
-        let actions = [
-            (self.copy, 76),
-            (self.mv, 76),
-            (self.rename_btn, 92),
-            (self.delete_btn, 88),
-        ]
-        .map(|(button, width)| {
-            (
-                button,
-                fit(button, if compact { width } else { width + 20 }),
-            )
-        });
-        let action_count = actions.len() as i32;
-        let actions_width =
-            actions.iter().map(|(_, width)| width).sum::<i32>() + (action_count - 1) * gap;
-        // Share any shortage across the buttons' padding. Each button measures
-        // its label and shortcut again when painting at the resulting width.
-        let overflow = (actions_width - (right - margin)).max(0);
-        let trim = (overflow + action_count - 1) / action_count;
-        x += gap;
-        let actions_y = if x + actions_width > right {
-            x = margin;
-            8 + row + 4
-        } else {
-            8
-        };
-        for (button, width) in actions {
-            let width = width - trim;
-            place(button, x, actions_y, width, row);
-            x += width + gap;
-        }
-        let rule_y = actions_y + row + 8;
-        let path_y = rule_y + if themed { 14 } else { 8 };
+        let line = 36;
+        let find_open = self.panes.iter().any(|p| p.search_open);
+        let list_y = line + 1 + if find_open { 33 } else { 0 };
+        // Native date formats can include punctuation, spaces and an AM/PM
+        // marker. Reserve enough for the local format at the current DPI.
+        let sample = ui::date(Some(std::time::SystemTime::now()));
+        let date_only = sample
+            .split_once("  ")
+            .map_or(sample.as_str(), |(date, _)| date);
+        let date_width = px(106).max(ui::text_width(self.panes[0].list, date_only) + px(25));
+        let date_time_width = px(166).max(ui::text_width(self.panes[0].list, &sample) + px(28));
         theme::update_decor(|d| {
-            d.rule_y = px(rule_y);
-            d.divider_x = px((columns[0].1 + columns[1].0) / 2);
-            d.divider_top = px(path_y);
+            d.divider_x = px(columns[0].1 + 2);
+            d.divider_top = 0;
+            d.divider_bottom = px(bottom + 54);
+            d.left = self.left_pane;
         });
-        let fields_inline = columns[0].1 - margin >= 760;
-        let search_y = if fields_inline { path_y } else { path_y + 33 };
-        let list_y = search_y + 33;
-        let scrollbar_width =
-            unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(self.hwnd)) };
-        for (p, (x, end)) in self.panes_left_to_right().into_iter().zip(columns) {
+        for (i, (x, end)) in columns.into_iter().enumerate() {
+            let id = if i == 0 {
+                self.left_pane
+            } else {
+                1 - self.left_pane
+            };
+            let p = &self.panes[id];
             let pw = end - x;
-            let path_width = if fields_inline {
-                pw * 59 / 100
-            } else {
-                pw - 50
-            };
-            place(p.path_edit, x, path_y, path_width, 29);
-            place(p.go, x + path_width + 4, path_y, 46, 29);
-            let search_x = if fields_inline {
-                x + path_width + 60
-            } else {
-                x
-            };
-            let find_width = if pw < 300 { 46 } else { 62 };
-            let search_width = x + pw - search_x - find_width - 4;
-            place(p.query_edit, search_x, search_y, search_width, 29);
-            place(p.find, x + pw - find_width, search_y, find_width, 29);
-            place(p.list, x, list_y, pw, list_bottom - list_y);
+            let nav = if pw >= 360 { 29 } else { 0 };
+            let find = if pw < 275 { 42 } else { 54 };
+            let editing = p.editing_path;
+            for (j, button) in [p.pane_back, p.up].into_iter().enumerate() {
+                ui::visible(button, nav > 0 && !editing);
+                place(button, x + nav * j as i32, 0, nav, line);
+            }
+            ui::visible(p.header, !editing);
+            ui::visible(p.path_edit, editing);
+            ui::visible(p.go, editing);
+            let find_w = if p.search_open { 0 } else { find };
+            place(p.header, x + 2 * nav, 0, pw - 2 * nav - find_w, line);
+            place(p.path_edit, x, 0, pw - find_w - 46, line);
+            place(p.go, end - find_w - 46, 0, 46, line);
+            place(
+                p.find,
+                end - find,
+                if p.search_open { line + 1 } else { 0 },
+                find,
+                if p.search_open { 32 } else { line },
+            );
+            ui::visible(p.query_edit, p.search_open);
+            place(p.query_edit, x, line + 1, pw - find, 32);
+            // The other pane keeps its rows aligned when one search is open.
+            if find_open && !p.search_open {
+                place(p.header, x + 2 * nav, 0, pw - 2 * nav - find_w, list_y - 1);
+                for (j, button) in [p.pane_back, p.up].into_iter().enumerate() {
+                    place(button, x + nav * j as i32, 0, nav, list_y - 1);
+                }
+                place(p.find, end - find, 0, find, list_y - 1);
+            }
+            place(p.list, x, list_y, pw, bottom - list_y);
+            if self.preview_target() == Some(id) {
+                preview = Some((px(x), px(list_y), px(pw), px(bottom) - px(list_y)));
+            }
             let (lw, _) = ui::client(p.list);
-            // While a scan is in flight, leave room for the vertical scrollbar.
-            // On a scrolling list, Windows already excludes it from the client width.
-            let scrolling = unsafe { GetWindowLongW(p.list, GWL_STYLE) as u32 & WS_VSCROLL != 0 };
-            let avail = if scrolling { lw } else { lw - scrollbar_width };
+            let scroll = unsafe { GetWindowLongW(p.list, GWL_STYLE) as u32 & WS_VSCROLL != 0 };
+            let reserve = if scroll {
+                0
+            } else {
+                unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(self.hwnd)) }
+            };
+            let avail = (lw - reserve).max(0);
+            let name_floor = px(215 + (self.preferences.text - BODY_FONT_SIZE).max(0) * 8);
             let parent = if p.query.is_some() {
                 avail * 35 / 100
             } else {
                 0
             };
-            // Reserve room for the localized date and time when the pane is wide enough.
-            let modified = if pw >= 420 && p.query.is_none() {
-                self.px(match (themed, pw > 600) {
-                    (true, true) => 200,
-                    (true, false) => 172,
-                    (false, true) => 190,
-                    (false, false) => 138,
-                })
+            let size = if p.columns & 2 != 0 && avail - parent >= name_floor + px(92) {
+                px(92)
             } else {
                 0
             };
-            let size = if pw >= 300 {
-                self.px(if themed { 100 } else { 78 })
-            } else {
+            let rest = avail - parent - size - name_floor;
+            let modified = if parent != 0 || p.columns & 1 == 0 || rest < date_width {
                 0
+            } else if rest >= date_time_width + px(110) {
+                date_time_width
+            } else {
+                date_width
             };
-            ui::column(p.list, 0, (avail - parent - modified - size).max(52));
-            ui::column(p.list, 1, modified);
-            ui::column(p.list, 2, size);
-            ui::column(p.list, 3, parent);
+            for (col, width) in [
+                (0, (avail - parent - modified - size).max(48)),
+                (1, modified),
+                (2, size),
+                (3, parent),
+            ] {
+                ui::column(p.list, col, width);
+            }
         }
-        // After reflow, repaint the children too. Windows may have copied pixels
-        // from an edit field into the new position of a neighboring button.
+        if let Some((x, y, w, h)) = preview {
+            self.layout_preview(x, y, w, h);
+        }
+        self.raise_history();
         unsafe {
             RedrawWindow(
                 self.hwnd,
@@ -152,77 +143,153 @@ impl App {
         }
     }
 
-    // Lay out the footers independently so a selection change usually only moves
-    // labels. The file lists need resizing only when the footer height changes.
-    fn place_footer(&self, w: i32, h: i32) -> i32 {
-        let columns = pane_columns(w).map(|(start, end)| (self.px(start), self.px(end)));
-        let (left, right) = (columns[0].0, columns[1].1);
-        let input_y = self.px(h - 38);
-        let gap = self.px(8);
-        let run_width = self.px(60);
-        let run_x = right - run_width;
-        ui::place(
-            self.command_edit,
-            left,
-            input_y,
-            run_x - gap - left,
-            self.px(30),
+    fn raise_history(&self) {
+        if !self.history_matches.is_empty() {
+            unsafe {
+                SetWindowPos(
+                    self.history_list,
+                    HWND_TOP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                );
+            }
+        }
+    }
+
+    fn place_footer(&self, w: i32, h: i32, columns: [(i32, i32); 2]) -> i32 {
+        let px = |n| self.px(n);
+        let place = |win, x, y, ww, hh| {
+            ui::place(win, px(x), px(y), px(x + ww) - px(x), px(y + hh) - px(y))
+        };
+        let n = if w < 880 { 5 } else { 10 };
+        let key_h = if w / n < 99 { 43 } else { 36 };
+        let bar_top = h - if self.preferences.hide_bar {
+            0
+        } else {
+            (key_h + 1) * (10 / n)
+        };
+        for (i, button) in self.keybar.iter().enumerate() {
+            let col = i as i32 % n;
+            let start = w * col / n;
+            ui::visible(*button, !self.preferences.hide_bar);
+            place(
+                *button,
+                start,
+                bar_top + 1 + (i as i32 / n) * (key_h + 1),
+                w * (col + 1) / n - start - 1,
+                key_h,
+            );
+        }
+        let input = bar_top - 34;
+        let path = self.panes[self.active].root.to_string_lossy();
+        let full = format!("PS {path}> ");
+        let prompt_w = ((ui::text_width(self.prompt, &full) as f32 / self.scale).ceil() as i32
+            + 18)
+            .min((w * 45 / 100).max(36));
+        let shortened = theme::shortened(
+            &path,
+            px(prompt_w - 16) - ui::text_width(self.prompt, "PS > "),
+            true,
+            |s| ui::text_width(self.prompt, s),
         );
-        ui::place(self.run_command, run_x, input_y, run_width, self.px(30));
-
-        let mut bottom = input_y - gap;
-        let recovery = !self.recovery.is_empty();
-        let notice = !self.last_status.is_empty();
-        ui::visible(self.recover, recovery);
+        set_text_if_different(self.prompt, &format!(" PS {shortened}>"));
+        self.names.set(self.prompt, full);
+        let run_w = 56;
+        place(self.prompt, 0, input, prompt_w, 34);
+        place(
+            self.command_edit,
+            prompt_w,
+            input + 1,
+            w - prompt_w - run_w - 1,
+            32,
+        );
+        place(self.run_command, w - run_w, input, run_w, 34);
+        if !self.history_matches.is_empty() {
+            let row = ui::send(self.history_list, LB_GETITEMHEIGHT, 0, 0).max(1) as i32;
+            let count = (self.history_matches.len() as i32)
+                .min(6)
+                .min((px(input) / 2 / row).max(1));
+            let height = row * count + 4;
+            ui::place(
+                self.history_list,
+                px(prompt_w),
+                px(input) - height,
+                px(w - prompt_w - run_w),
+                height,
+            );
+            self.raise_history();
+        }
+        let outcome = self.outcome_label();
+        let text = if self.last_status.is_empty() {
+            outcome.as_deref().unwrap_or("")
+        } else {
+            &self.last_status
+        };
+        set_text_if_different(self.status, text);
+        let notice = !text.is_empty();
+        let receipt = outcome.as_deref() == Some(text);
+        let buttons = [
+            (self.result_dismiss, 73, notice),
+            (self.result_reveal, 63, receipt && self.outcome_can_reveal()),
+            (self.result_details, 76, receipt),
+            (self.recover, 144, !self.recovery.is_empty()),
+        ];
+        let mut edge = w;
+        for (button, width, show) in buttons {
+            ui::visible(button, show);
+            if show {
+                edge -= width;
+                place(button, edge, input - 32, width - 1, 31);
+            }
+        }
+        let status_h = if !notice && edge == w {
+            0
+        } else if notice && edge < 260 && edge != w {
+            60
+        } else {
+            32
+        };
         ui::visible(self.status, notice);
-        if recovery || notice {
-            let height = self.px(if recovery { 32 } else { 24 });
-            let recover_width = if recovery { self.px(170) } else { 0 };
-            if recovery {
-                ui::place(
-                    self.recover,
-                    right - recover_width,
-                    bottom - height,
-                    recover_width,
-                    height,
-                );
+        place(
+            self.status,
+            0,
+            input - status_h,
+            if status_h == 60 { w } else { edge },
+            if status_h == 60 { 27 } else { 31 },
+        );
+        let bottom = input - status_h;
+        let mut summary_h = 26;
+        for (p, (x, end)) in self.panes_left_to_right().into_iter().zip(columns) {
+            let label = ui::value(p.summary);
+            if ui::text_width(p.summary, &label.to_string_lossy()) > px(end - x - 10) {
+                summary_h = 44;
             }
-            if notice {
-                ui::place(
-                    self.status,
-                    left,
-                    bottom - height,
-                    right - left - recover_width,
-                    height,
-                );
-            }
-            bottom -= height + self.px(4);
         }
-
-        let panes = self.panes_left_to_right();
-        let line = self.px(20);
-        let mut summary_height = line;
-        for (p, (x, end)) in panes.into_iter().zip(columns) {
-            let summary = ui::value(p.summary);
-            let text = summary.to_string_lossy();
-            // An unsubmitted path draft can add the real destination below the count.
-            // Limit that path to one line so a deep folder cannot displace the file list.
-            let (count, path_height) = text
-                .split_once("\r\n")
-                .map_or((&*text, 0), |(count, _)| (count, line));
-            let count_height = if ui::text_width(p.summary, count) > end - x {
-                ui::wrapped_text_height(p.summary, count, end - x).max(line)
+        for (p, (x, end)) in self.panes_left_to_right().into_iter().zip(columns) {
+            let pw = end - x;
+            let used = ui::text_width(p.summary, &ui::value(p.summary).to_string_lossy());
+            let free = if used + px(133) < px(pw) { 116 } else { 0 };
+            let index = if x == 0 {
+                self.left_pane
             } else {
-                line
+                1 - self.left_pane
             };
-            summary_height = summary_height.max(count_height + path_height);
+            let current = ui::focused_row(p.list)
+                .and_then(|row| row_cell(index, row, 0).map(|(_, name)| name))
+                .unwrap_or_default();
+            let fitted = theme::shortened(&current, px(pw - 16), false, |s| {
+                ui::text_width(p.detail, s)
+            });
+            set_text_if_different(p.detail, &format!("  {fitted}"));
+            ui::visible(p.free, free > 0);
+            place(p.detail, x, bottom - summary_h - 29, pw, 28);
+            place(p.summary, x, bottom - summary_h, pw - free, summary_h);
+            place(p.free, end - free, bottom - summary_h, free, summary_h);
         }
-        theme::update_decor(|d| d.divider_bottom = bottom);
-        let summary_y = bottom - summary_height;
-        for (p, (x, end)) in panes.into_iter().zip(columns) {
-            ui::place(p.summary, x, summary_y, end - x, summary_height);
-        }
-        ((summary_y - self.px(6)) as f32 / self.scale).floor() as i32
+        bottom - summary_h - 30
     }
 
     pub(super) fn update_labels(&mut self) {
@@ -242,8 +309,16 @@ impl App {
                 ui::parent_selected(list, has_parent),
             )
         });
-        let selected = selection[self.active].0;
+        let selected = self.action_count(self.active);
+        self.keybar_labels();
+        self.check_options();
         let transfer_enabled = self.command_enabled(TRANSFER_COPY, selected);
+        let dest = transfer_enabled.then_some(1 - self.active);
+        theme::update_decor(|d| {
+            d.dest = dest;
+            d.left = self.left_pane;
+            d.active = self.active;
+        });
         for (i, p) in self.panes.iter().enumerate() {
             let (selected, parent_selected) = selection[i];
             let (mut count, mode) = display(|d| {
@@ -259,14 +334,77 @@ impl App {
                 (count, mode)
             });
             let side = if i == self.left_pane { "Left" } else { "Right" };
-            if i != self.active && transfer_enabled {
-                count = format!("Destination · {count}");
-                // A path draft does not change the folder that will receive the files.
-                if ui::value(p.path_edit) != p.root.as_os_str() {
-                    count.push_str(&format!("\r\n{}", p.root.display()));
+            let path = p.root.display().to_string();
+            let header = if theme::themed() {
+                path.clone()
+            } else if Some(i) == dest {
+                format!("Destination · {path}")
+            } else if i == self.active {
+                format!("Active · {path}")
+            } else {
+                path.clone()
+            };
+            set_text_if_different(p.header, &header);
+            ui::invalidate(p.header);
+            self.names.set_button(
+                p.header,
+                format!(
+                    "{side} {}folder · {path} · Edit path",
+                    if Some(i) == dest {
+                        "destination "
+                    } else if i == self.active {
+                        "active "
+                    } else {
+                        ""
+                    }
+                ),
+            );
+            self.names
+                .set_button(p.pane_back, format!("Back in {side} pane"));
+            self.names
+                .set_button(p.up, format!("Parent folder in {side} pane"));
+            ui::enable(p.pane_back, !p.history.is_empty() || p.query.is_some());
+            ui::enable(p.up, p.root.parent().is_some());
+            if selected > 0 && self.commander {
+                count = count.replace(" selected", " marked");
+            }
+            if self.commander && i == self.active && selected == 0 && self.action_count(i) == 1 {
+                count.push_str("  ·  1 under cursor");
+            }
+            if i != self.active && p.query.is_some() && !p.listing {
+                count.push_str("  ·  Open a folder to receive files");
+            }
+            if selected > 0
+                && let Some((bytes, folders)) = self.mark_stats(i)
+            {
+                if folders == 0 {
+                    count.push_str(&format!("  ·  {}", ui::byte_size(bytes)));
+                } else if folders == selected {
+                    let noun = if folders == 1 { "folder" } else { "folders" };
+                    count.push_str(&format!("  ·  {folders} {noun}"));
+                } else {
+                    count.push_str(&format!(
+                        "  ·  {} in files + {folders} folders",
+                        ui::byte_size(bytes)
+                    ));
                 }
             }
-            set_text_if_different(p.summary, &count);
+            if dest == Some(i) && ui::client(p.list).0 < self.px(405) {
+                count = format!("Destination  ·  {count}");
+            }
+            let arrived = self.pane_arrivals(i);
+            if arrived > 0 && mode != "Unavailable" {
+                count.push_str(&format!("  ·  {arrived} received"));
+            }
+            if p.nav.no_match {
+                count = format!("No match  ·  {count}");
+            }
+            let current = ui::focused_row(p.list)
+                .and_then(|row| row_cell(i, row, 0).map(|(_, name)| name))
+                .unwrap_or_default();
+            self.names
+                .set(p.detail, format!("{side} cursor · {current}"));
+            set_text_if_different(p.summary, &format!("  {count}"));
             self.names.set(p.summary, format!("{side} pane: {count}"));
             let prefix = if i == self.active { "Active  ·  " } else { "" };
             self.names.set(
@@ -275,7 +413,15 @@ impl App {
             );
             self.names.set(
                 p.query_edit,
-                format!("{side} folder search, {}", p.root.display()),
+                format!(
+                    "{side} {}, {}",
+                    if p.nav.fast_find {
+                        "fast find"
+                    } else {
+                        "folder search"
+                    },
+                    p.root.display()
+                ),
             );
             let mode_prefix = if mode.is_empty() {
                 String::new()
@@ -300,17 +446,32 @@ impl App {
             1 => "1 item".into(),
             n => format!("{n} items"),
         };
-        for button in [self.copy, self.mv] {
-            let caption = ui::value(button);
-            self.names.set_button(
-                button,
-                format!("{} {items} to {dest}", caption.to_string_lossy()),
-            );
+        for index in [0, 1, 4, 5] {
+            let (id, caption) = workspace::key_action(self.modifiers, index);
+            let name = if matches!(id, TRANSFER_COPY | TRANSFER_MOVE) {
+                format!("{caption} {items} to {dest}")
+            } else {
+                caption.to_owned()
+            };
+            self.names.set_button(self.keybar[index], name);
         }
         ui::enable(self.copy, transfer_enabled);
-        ui::enable(self.mv, transfer_enabled);
+        ui::enable(
+            self.mv,
+            if self.modifiers == 1 {
+                self.command_enabled(RENAME, selected)
+            } else {
+                self.modifiers == 3 || transfer_enabled
+            },
+        );
+        for (index, id) in [(2, VIEW_FILE), (3, EDIT_FILE)] {
+            ui::enable(self.keybar[index], self.command_enabled(id, selected));
+        }
         ui::enable(self.new_btn, self.command_enabled(NEW, selected));
-        ui::enable(self.rename_btn, self.command_enabled(RENAME, selected));
+        ui::enable(
+            self.rename_btn,
+            self.modifiers == 2 || self.command_enabled(RENAME, selected),
+        );
         ui::enable(self.delete_btn, self.command_enabled(DELETE, selected));
         let menu = unsafe { GetMenu(self.hwnd) };
         for id in [
@@ -338,7 +499,7 @@ impl App {
                 EnableMenuItem(menu, u32::from(id), MF_BYCOMMAND | state);
             }
         }
-        ui::enable(self.back, !pane.history.is_empty() || pane.query.is_some());
+
         self.arrange_workspace(false);
     }
 }

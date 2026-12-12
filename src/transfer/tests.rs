@@ -62,6 +62,71 @@ fn settled(
     }
 }
 #[test]
+fn keep_both_preview_is_advisory_and_actual_name_is_reported() {
+    let f = Fixture::new();
+    let e = f.engine();
+    let source = f.write("west.rev.pdf", b"new revision");
+    fs::write(f.dst().join("west.rev.pdf"), b"signed").unwrap();
+    fs::write(f.dst().join("west.rev (2).pdf"), b"older").unwrap();
+    let job = e.start(Action::Copy, vec![source], f.dst());
+    let (_, items) = settled(&e, job, |s| s.conflicts == 1);
+    let Some(Decision::NameConflict(conflict)) = &items[&1].decision else {
+        panic!("no comparison");
+    };
+    let reserved_by_another_user = f.dst().join("west.rev (3).pdf");
+    assert_eq!(conflict.suggested.as_ref(), Some(&reserved_by_another_user));
+    fs::write(&reserved_by_another_user, b"concurrent").unwrap();
+    e.resolve(job, 1, Choice::KeepBoth);
+    let (_, rows) = settled(&e, job, |s| s.completed == 1);
+    let actual = f.dst().join("west.rev (4).pdf");
+    assert_eq!(rows[&1].destination, actual);
+    assert_eq!(fs::read(actual).unwrap(), b"new revision");
+    assert_eq!(fs::read(reserved_by_another_user).unwrap(), b"concurrent");
+    assert_eq!(fs::read(f.dst().join("west.rev.pdf")).unwrap(), b"signed");
+}
+
+#[test]
+fn final_receipt_follows_all_row_pages_without_blocking_other_jobs() {
+    let outbox = Outbox::default();
+    for id in 1..=513 {
+        outbox.post(Event::Item(ItemRecord {
+            job: 1,
+            id,
+            revision: 1,
+            source: "source".into(),
+            destination: "arrival".into(),
+            state: State::Copied,
+            detail: String::new(),
+            decision: None,
+        }));
+    }
+    for job in 1..=2 {
+        outbox.post(Event::Summary(Summary {
+            job,
+            action: Action::Copy,
+            destination: "folder".into(),
+            total: 513,
+            queued: 0,
+            working: 0,
+            completed: 513,
+            conflicts: 0,
+            skipped: 0,
+            unfinished: 0,
+            original_remains: 0,
+            inspection: 0,
+            file_progress: None,
+        }));
+    }
+    let first = outbox.drain();
+    assert_eq!(first.len(), 513);
+    assert!(matches!(first.last(), Some(Event::Summary(s)) if s.job == 2));
+    let last = outbox.drain();
+    assert!(
+        matches!(last.as_slice(), [Event::Item(item), Event::Summary(s)] if item.id == 513 && s.job == 1)
+    );
+}
+
+#[test]
 fn atlas_preserves_signed_file_and_other_delivery() {
     let f = Fixture::new();
     let e = f.engine();
